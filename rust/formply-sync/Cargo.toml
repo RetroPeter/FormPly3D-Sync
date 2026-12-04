@@ -1,0 +1,33 @@
+[package]
+name = "formply-sync"
+description = "Rust client of FormPly3D Sync for FormPly3D and FormPly3D Vault: end-to-end encryption (FPE1), the sync API with channels and folder sync"
+version = "1.0.3"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.95"
+authors = ["Peter Schäfer (Peter Klecks)"]
+repository = "https://github.com/RetroPeter/FormPly3D-Sync"
+publish = false
+
+[dependencies]
+aes-gcm = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+webpki-roots = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+x509-parser = "0.17"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

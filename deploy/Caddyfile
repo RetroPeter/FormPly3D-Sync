@@ -1,0 +1,8 @@
+# Domain anpassen:
+sync.example.de {
+	encode zstd gzip
+	reverse_proxy formply3d-sync:9090 {
+		# Live-Updates (Server-Sent Events) nicht puffern
+		flush_interval -1
+	}
+}

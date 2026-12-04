@@ -1,0 +1,66 @@
+# Prüft und veröffentlicht das Docker-Image unter ghcr.io/<besitzer>/<repo-name>, für dieses
+# Repo also ghcr.io/retropeter/formply3d-sync.
+# Läuft, wenn sich auf main der Server ändert, für eine Version (Tag v1.2.3) oder von Hand.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # only when the server itself changed, not for README edits
+    paths: ["**.go", "go.mod", "Dockerfile", "internal/server/web/**", "VERSION", ".github/workflows/release.yml"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Der Image-Name folgt dem Repo-Namen (klein geschrieben, wie ghcr.io es verlangt)
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      # the version: from the tag (v1.2.3), otherwise from the file VERSION
+      - id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="$(tr -d ' \n' < VERSION)"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "minor=${v%.*}" >> "$GITHUB_OUTPUT"
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.minor }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          # PC und NAS (amd64) wie Raspberry Pi (arm64)
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.ver.outputs.version }}

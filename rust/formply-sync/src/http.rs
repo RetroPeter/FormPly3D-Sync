@@ -1,0 +1,367 @@
+//! A small HTTP/1.1 client over rustls for the sync API: one connection per request, request
+//! bodies with a known length, responses with Content-Length or chunked transfer encoding.
+//! TLS checks the server either against the public CA roots or, for a self-signed server,
+//! against a pinned key (SHA-256 of its SubjectPublicKeyInfo, as the server prints it).
+
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Debug)]
+pub enum HttpError {
+    Url(String),
+    Connect(String),
+    Tls(String),
+    Protocol(String),
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HttpError::Url(m) => write!(f, "Ungültige Server-Adresse: {m}"),
+            HttpError::Connect(m) => write!(f, "Server nicht erreichbar: {m}"),
+            HttpError::Tls(m) => write!(f, "Sichere Verbindung fehlgeschlagen: {m}"),
+            HttpError::Protocol(m) => write!(f, "Unerwartete Antwort vom Server: {m}"),
+            HttpError::Io(e) => write!(f, "Verbindungsfehler: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for HttpError {}
+
+impl From<std::io::Error> for HttpError {
+    fn from(e: std::io::Error) -> Self {
+        if let Some(inner) = e.get_ref()
+            && let Some(tls) = inner.downcast_ref::<rustls::Error>()
+        {
+            return HttpError::Tls(tls.to_string());
+        }
+        HttpError::Io(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, HttpError>;
+
+/// The SHA-256 pin of a certificate's public key: `sha256:<hex>`.
+pub fn spki_pin(cert_der: &[u8]) -> Option<String> {
+    let (_, cert) = x509_parser::parse_x509_certificate(cert_der).ok()?;
+    Some(format!("sha256:{}", hex::encode(Sha256::digest(cert.tbs_certificate.subject_pki.raw))))
+}
+
+#[derive(Debug)]
+struct Pinned {
+    pin: String,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(&self, end_entity: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        match spki_pin(end_entity) {
+            Some(p) if p == self.pin => Ok(ServerCertVerified::assertion()),
+            Some(p) => Err(rustls::Error::General(format!("Server-Schlüssel {p} passt nicht zum hinterlegten {}", self.pin))),
+            None => Err(rustls::Error::General("Zertifikat nicht lesbar".into())),
+        }
+    }
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// Only looks at the server's certificate: it remembers its pin and ends the handshake, so
+/// nothing is sent to a server that is not trusted yet.
+#[derive(Debug)]
+struct Probe {
+    seen: std::sync::Mutex<Option<String>>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl ServerCertVerifier for Probe {
+    fn verify_server_cert(&self, end_entity: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        if let Ok(mut seen) = self.seen.lock() {
+            *seen = spki_pin(end_entity);
+        }
+        Err(rustls::Error::General("nur angesehen".into()))
+    }
+    fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("nur angesehen".into()))
+    }
+    fn verify_tls13_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("nur angesehen".into()))
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// The pin (`sha256:…`) of the certificate a server at `url` (https) presents, to show the
+/// user before trusting it.
+pub fn server_pin(url: &str) -> Result<String> {
+    let mut ep = Endpoint::new(url, None)?;
+    if !ep.is_https() {
+        return Err(HttpError::Url("ein Fingerabdruck braucht eine https://-Adresse".into()));
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let probe = Arc::new(Probe { seen: std::sync::Mutex::new(None), provider: provider.clone() });
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| HttpError::Tls(e.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(probe.clone())
+        .with_no_client_auth();
+    ep.tls = Some(Arc::new(config));
+    let mut stream = ep.connect()?;
+    let _ = stream.write_all(b""); // drives the handshake, which the probe ends
+    let _ = stream.flush();
+    let mut byte = [0u8; 1];
+    let _ = stream.read(&mut byte);
+    let seen = probe.seen.lock().ok().and_then(|s| s.clone());
+    seen.ok_or_else(|| HttpError::Tls("kein Zertifikat erhalten".into()))
+}
+
+/// Where and how to reach the server.
+#[derive(Clone, Debug)]
+pub struct Endpoint {
+    tls: Option<Arc<ClientConfig>>,
+    host: String,
+    port: u16,
+    /// Path prefix of the server (usually empty).
+    base_path: String,
+}
+
+impl Endpoint {
+    /// `url` like `https://nas.local:9090` (or `http://…` for LAN mode); `pin` like `sha256:…`.
+    pub fn new(url: &str, pin: Option<&str>) -> Result<Endpoint> {
+        let url = url.trim().trim_end_matches('/');
+        let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = url.strip_prefix("http://") {
+            (false, r)
+        } else {
+            return Err(HttpError::Url("muss mit https:// oder http:// beginnen".into()));
+        };
+        let (hostport, base_path) = match rest.find('/') {
+            Some(i) => (rest.get(..i).unwrap_or_default(), rest.get(i..).unwrap_or_default().to_string()),
+            None => (rest, String::new()),
+        };
+        let (host, port) = split_host_port(hostport, if https { 443 } else { 80 })?;
+        let pin = pin.map(str::trim).filter(|p| !p.is_empty()).map(str::to_lowercase);
+        if let Some(p) = &pin
+            && (!p.starts_with("sha256:") || p.len() != 7 + 64 || !p[7..].chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(HttpError::Url("Fingerabdruck muss so aussehen: sha256:<64 Hex-Zeichen>".into()));
+        }
+        let tls = if https {
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let builder = ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| HttpError::Tls(e.to_string()))?;
+            let config = match pin {
+                Some(pin) => builder.dangerous().with_custom_certificate_verifier(Arc::new(Pinned { pin, provider })).with_no_client_auth(),
+                None => {
+                    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+                    builder.with_root_certificates(roots).with_no_client_auth()
+                }
+            };
+            Some(Arc::new(config))
+        } else {
+            if pin.is_some() {
+                return Err(HttpError::Url("ein Fingerabdruck braucht eine https://-Adresse".into()));
+            }
+            None
+        };
+        Ok(Endpoint { tls, host, port, base_path })
+    }
+
+    pub fn is_https(&self) -> bool {
+        self.tls.is_some()
+    }
+
+    fn connect(&self) -> Result<Box<dyn ReadWrite>> {
+        let addr = (self.host.as_str(), self.port)
+            .to_socket_addrs()
+            .map_err(|e| HttpError::Connect(format!("{}: {e}", self.host)))?
+            .next()
+            .ok_or_else(|| HttpError::Connect(format!("{}: keine Adresse", self.host)))?;
+        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| HttpError::Connect(format!("{}:{}: {e}", self.host, self.port)))?;
+        tcp.set_read_timeout(Some(Duration::from_secs(120)))?;
+        tcp.set_write_timeout(Some(Duration::from_secs(120)))?;
+        tcp.set_nodelay(true)?;
+        match &self.tls {
+            None => Ok(Box::new(tcp)),
+            Some(cfg) => {
+                let name = ServerName::try_from(self.host.clone()).map_err(|e| HttpError::Url(e.to_string()))?;
+                let conn = ClientConnection::new(cfg.clone(), name).map_err(|e| HttpError::Tls(e.to_string()))?;
+                Ok(Box::new(StreamOwned::new(conn, tcp)))
+            }
+        }
+    }
+
+    /// Sends one request. `body` is (reader, exact length, content type).
+    pub fn request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<(&mut dyn Read, u64, &str)>) -> Result<Response> {
+        let mut stream = self.connect()?;
+        let mut head = format!("{method} {}{path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: FormPly3D\r\n", self.base_path, self.host_header());
+        for (k, v) in headers {
+            if v.contains(['\r', '\n']) {
+                return Err(HttpError::Protocol("ungültiger Header".into()));
+            }
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        match &body {
+            Some((_, len, ctype)) => head.push_str(&format!("Content-Type: {ctype}\r\nContent-Length: {len}\r\n\r\n")),
+            None if method == "POST" || method == "PUT" => head.push_str("Content-Length: 0\r\n\r\n"),
+            None => head.push_str("\r\n"),
+        }
+        stream.write_all(head.as_bytes())?;
+        if let Some((reader, len, _)) = body {
+            match std::io::copy(&mut reader.take(len), &mut stream) {
+                Ok(copied) if copied != len => return Err(HttpError::Protocol("Upload kürzer als angekündigt".into())),
+                Ok(_) => {}
+                // the server may have answered early (file too large, not allowed …) and
+                // closed: its answer says more than "connection aborted"
+                Err(e) => return Response::read(stream).map_err(|_| HttpError::from(e)),
+            }
+        }
+        stream.flush()?;
+        Response::read(stream)
+    }
+
+    fn host_header(&self) -> String {
+        let default = if self.is_https() { 443 } else { 80 };
+        if self.port == default { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
+    }
+}
+
+fn split_host_port(s: &str, default: u16) -> Result<(String, u16)> {
+    if s.is_empty() {
+        return Err(HttpError::Url("Hostname fehlt".into()));
+    }
+    if let Some(rest) = s.strip_prefix('[') {
+        // [IPv6]:port
+        let end = rest.find(']').ok_or_else(|| HttpError::Url(s.into()))?;
+        let host = rest.get(..end).unwrap_or_default().to_string();
+        let port = match rest.get(end + 1..).and_then(|p| p.strip_prefix(':')) {
+            Some(p) => p.parse().map_err(|_| HttpError::Url(s.into()))?,
+            None => default,
+        };
+        return Ok((host, port));
+    }
+    match s.rsplit_once(':') {
+        Some((h, p)) => Ok((h.to_string(), p.parse().map_err(|_| HttpError::Url(format!("Port {p}")))?)),
+        None => Ok((s.to_string(), default)),
+    }
+}
+
+trait ReadWrite: Read + Write + Send {}
+impl<T: Read + Write + Send> ReadWrite for T {}
+
+/// A response: status, headers (lower-case names) and the body as a reader.
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    body: Box<dyn Read + Send>,
+}
+
+impl Response {
+    fn read(stream: Box<dyn ReadWrite>) -> Result<Response> {
+        let mut r = BufReader::new(stream);
+        let mut line = String::new();
+        r.read_line(&mut line)?;
+        let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| HttpError::Protocol(line.trim().to_string()))?;
+        let mut headers = Vec::new();
+        loop {
+            line.clear();
+            if r.read_line(&mut line)? == 0 {
+                return Err(HttpError::Protocol("Verbindung vorzeitig beendet".into()));
+            }
+            let l = line.trim_end();
+            if l.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = l.split_once(':') {
+                headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+            }
+        }
+        let get = |k: &str| headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let body: Box<dyn Read + Send> = if get("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+            Box::new(Chunked { r, left: 0, done: false })
+        } else if let Some(len) = get("content-length").and_then(|v| v.parse::<u64>().ok()) {
+            Box::new(r.take(len))
+        } else {
+            Box::new(r)
+        };
+        Ok(Response { status, headers, body })
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    pub fn body(&mut self) -> &mut (dyn Read + Send) {
+        &mut *self.body
+    }
+
+    /// The whole body (at most `limit` bytes).
+    pub fn bytes(mut self, limit: u64) -> Result<Vec<u8>> {
+        let mut v = Vec::new();
+        (&mut self.body).take(limit).read_to_end(&mut v)?;
+        Ok(v)
+    }
+
+    /// Lines of the body as they arrive (for Server-Sent Events).
+    pub fn into_lines(self) -> std::io::Lines<BufReader<Box<dyn Read + Send>>> {
+        BufReader::new(self.body).lines()
+    }
+}
+
+/// Decodes `Transfer-Encoding: chunked`.
+struct Chunked<R: BufRead> {
+    r: R,
+    left: u64,
+    done: bool,
+}
+
+impl<R: BufRead> Read for Chunked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            let mut line = String::new();
+            self.r.read_line(&mut line)?;
+            let size = line.trim().split(';').next().unwrap_or("");
+            self.left = u64::from_str_radix(size, 16).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "chunk size"))?;
+            if self.left == 0 {
+                self.done = true;
+                // trailers until the empty line
+                loop {
+                    line.clear();
+                    if self.r.read_line(&mut line)? == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                }
+                return Ok(0);
+            }
+        }
+        let want = buf.len().min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        let n = self.r.read(buf.get_mut(..want).unwrap_or_default())?;
+        if n == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "chunk cut short"));
+        }
+        self.left -= n as u64;
+        if self.left == 0 {
+            let mut crlf = [0u8; 2];
+            self.r.read_exact(&mut crlf)?;
+        }
+        Ok(n)
+    }
+}

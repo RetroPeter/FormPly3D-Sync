@@ -1,0 +1,62 @@
+package netguard
+
+import (
+	"net/http/httptest"
+	"testing"
+)
+
+func TestLAN(t *testing.T) {
+	g := &Guard{Mode: ModeLAN, Allowed: PrivateNets}
+	for addr, ok := range map[string]bool{
+		"192.168.1.20:5000": true, "10.0.0.5:1": true, "172.20.1.1:1": true, "127.0.0.1:1": true,
+		"[fd12::1]:1": true, "[::ffff:192.168.0.2]:1": true,
+		"8.8.8.8:1": false, "[2001:db8::1]:1": false, "172.32.0.1:1": false, "100.64.0.1:1": false,
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = addr
+		if got := g.Check(r) == ""; got != ok {
+			t.Errorf("%s: allowed=%v, want %v", addr, got, ok)
+		}
+	}
+}
+
+func TestProxy(t *testing.T) {
+	g := &Guard{Mode: ModeProxy, TrustedProxies: PrivateNets}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "172.18.0.2:4000"
+	if g.Check(r) == "" {
+		t.Error("proxy request without X-Forwarded-Proto accepted")
+	}
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.9")
+	if reason := g.Check(r); reason != "" {
+		t.Errorf("valid proxied request rejected: %s", reason)
+	}
+	if ip := g.ClientIP(r); ip != "203.0.113.9" {
+		t.Errorf("client ip %s", ip)
+	}
+	r.RemoteAddr = "203.0.113.50:1"
+	if g.Check(r) == "" {
+		t.Error("direct connection bypassing the proxy accepted")
+	}
+	if ip := g.ClientIP(r); ip != "203.0.113.50" {
+		t.Errorf("spoofed X-Forwarded-For trusted from untrusted peer: %s", ip)
+	}
+}
+
+func TestHTTPSAllowList(t *testing.T) {
+	p, _ := ParsePrefixes("100.64.0.0/10, 192.168.1.0/24")
+	g := &Guard{Mode: ModeHTTPS, Allowed: p}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "100.101.1.1:1"
+	if g.Check(r) != "" {
+		t.Error("tailscale address rejected")
+	}
+	r.RemoteAddr = "192.168.2.1:1"
+	if g.Check(r) == "" {
+		t.Error("address outside allow list accepted")
+	}
+	if (&Guard{Mode: ModeHTTPS}).Check(r) != "" {
+		t.Error("https without allow list should accept everyone")
+	}
+}

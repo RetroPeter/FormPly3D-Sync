@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>FormPly3D Sync</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="lockup"><img src="logo-sync.svg" alt="FormPly3D Sync"></div>
+    <nav id="tabs" hidden>
+      <button data-tab="overview" class="tab">Übersicht</button>
+      <button data-tab="account" class="tab">Mein Konto</button>
+      <button data-tab="accounts" class="tab" id="tab-accounts" hidden>Konten</button>
+    </nav>
+    <div class="right">
+      <div class="who" id="who" hidden><span id="whoname"></span><button id="logout" class="quiet">Abmelden</button></div>
+      <button id="infobtn" class="iconbtn" type="button" title="Über FormPly3D Sync" aria-label="Über FormPly3D Sync">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor" stroke="none"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- first start: no admin account yet -->
+    <section id="setup" class="card narrow" hidden>
+      <h1>Willkommen</h1>
+      <p class="dim">Der Server ist bereit. Lege zuerst das Admin-Konto an. Damit verwaltest du hier alle Konten und meldest dich auch in der App an.</p>
+      <form id="setupform">
+        <label>Benutzername <input id="s-user" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+        <label>Passwort <input id="s-pass" type="password" autocomplete="new-password" minlength="10" required></label>
+        <label>Passwort wiederholen <input id="s-pass2" type="password" autocomplete="new-password" minlength="10" required></label>
+        <p class="hint">Mindestens 10 Zeichen. Am besten ein Passwortmanager.</p>
+        <button class="main" type="submit">Admin-Konto anlegen</button>
+        <p class="err" hidden></p>
+      </form>
+    </section>
+
+    <section id="login" class="card narrow" hidden>
+      <h1>Anmelden</h1>
+      <p class="dim">Mit dem Konto, das du auch in der App verwendest.</p>
+      <form id="loginform">
+        <label>Benutzer <input id="user" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+        <label>Passwort <input id="pass" type="password" autocomplete="current-password" required></label>
+        <button id="signin" class="main" type="submit">Anmelden</button>
+        <p class="err" hidden></p>
+      </form>
+    </section>
+
+    <section id="overview" hidden>
+      <div class="brandrow"><img src="logo-formply3d.svg" alt="FormPly3D"></div>
+      <div class="grid three">
+        <div class="card stat"><div class="label">Designs</div><div id="items" class="value">–</div><div id="bytes" class="dim">–</div></div>
+        <div class="card stat"><div class="label">Gespeicherte Fassungen</div><div id="revs" class="value">–</div><div id="stored" class="dim">–</div></div>
+        <div class="card stat"><div class="label">Server</div><div id="version" class="value">–</div><div id="mode" class="dim">–</div></div>
+      </div>
+
+      <div class="brandrow"><img src="logo-vault.svg" alt="FormPly3D Vault"></div>
+      <div class="grid three">
+        <div class="card stat"><div class="label">Dateien</div><div id="v-items" class="value">–</div><div id="v-bytes" class="dim">–</div></div>
+        <div class="card stat"><div class="label">Gespeicherte Fassungen</div><div id="v-revs" class="value">–</div><div id="v-stored" class="dim">–</div></div>
+        <div class="card stat"><div class="label">Papierkorb</div><div id="v-trash" class="value">–</div><div id="v-trashbytes" class="dim">–</div></div>
+      </div>
+      <p class="dim small" id="v-hint" hidden>Noch kein Gerät mit FormPly3D Vault verbunden. In der Vault-App oben rechts über die Wolke verbinden.</p>
+      <div class="vault-actions" id="v-actions" hidden>
+        <button class="danger" id="v-purge" type="button">Papierkorb leeren</button>
+        <button class="danger" id="v-empty" type="button">Vault-Daten leeren</button>
+      </div>
+
+      <div class="card">
+        <h2>In der App verbinden</h2>
+        <p class="dim">Diese Angaben trägst du in FormPly3D und FormPly3D Vault über die Wolke oben rechts ein, dazu Benutzer und Passwort.</p>
+        <div class="kv"><span>Server</span><code id="c-server"></code><button class="copy" data-copy="c-server">Kopieren</button></div>
+        <div class="kv" id="c-pinrow" hidden><span>Fingerabdruck</span><code id="c-pin"></code><button class="danger" id="c-rotate" hidden>Zurücksetzen</button><button class="copy" data-copy="c-pin">Kopieren</button></div>
+      </div>
+
+      <div class="card">
+        <h2>Geräte</h2>
+        <p class="dim">Alle Geräte, die mit deinem Konto angemeldet sind. Ein gesperrtes Gerät muss sich neu anmelden.</p>
+        <table>
+          <thead><tr><th>Gerät</th><th>Zuletzt gesehen</th><th>Angemeldet seit</th><th></th></tr></thead>
+          <tbody id="devices"></tbody>
+        </table>
+      </div>
+
+      <p class="dim small">Designs und Vault-Dateien sind auf deinen Geräten verschlüsselt. Der Server und diese Seite können sie nicht lesen.</p>
+    </section>
+
+    <section id="account" hidden>
+      <div class="card narrowish">
+        <h2>Passwort ändern</h2>
+        <p class="dim">Gilt für die App und diese Seite. Alle anderen Geräte werden danach abgemeldet und brauchen das neue Passwort.</p>
+        <form id="pwform">
+          <input class="hidden-user" id="pw-user" autocomplete="username" tabindex="-1" aria-hidden="true">
+          <label>Aktuelles Passwort <input id="pw-old" type="password" autocomplete="current-password" required></label>
+          <label>Neues Passwort <input id="pw-new" type="password" autocomplete="new-password" minlength="10" required></label>
+          <label>Neues Passwort wiederholen <input id="pw-new2" type="password" autocomplete="new-password" minlength="10" required></label>
+          <p class="hint">Mindestens 10 Zeichen.</p>
+          <button class="main" type="submit">Passwort ändern</button>
+          <p class="err" hidden></p>
+          <p class="ok" hidden></p>
+        </form>
+      </div>
+      <div class="card narrowish">
+        <h2>Sync-Passphrase</h2>
+        <p class="dim">Die Passphrase, mit der die Apps deine Designs und Vault-Dateien verschlüsseln, kennt der Server nicht. Du änderst sie nicht hier. Geht sie verloren, kann ein Admin sie zurücksetzen, aber die bisher hochgeladenen Daten bleiben dann unlesbar.</p>
+        <p>Status: <strong id="kc">–</strong></p>
+      </div>
+    </section>
+
+    <section id="accounts" hidden>
+      <div class="card">
+        <div class="row">
+          <div>
+            <h2>Konten</h2>
+            <p class="dim">Jedes Konto hat seinen eigenen, verschlüsselten Bereich. Admins dürfen hier Konten verwalten.</p>
+          </div>
+          <button id="newuser" class="accent">Neues Konto</button>
+        </div>
+        <table>
+          <thead><tr><th>Name</th><th>Geräte</th><th>Zuletzt aktiv</th><th>Designs</th><th>Vault</th><th>Passphrase</th><th></th></tr></thead>
+          <tbody id="users"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dlg">
+    <form id="dlgform" method="dialog">
+      <h2 id="dlgtitle"></h2>
+      <div id="dlgbody"></div>
+      <p class="err" id="dlgerr" hidden></p>
+      <div class="actions">
+        <button type="button" id="dlgcancel">Abbrechen</button>
+        <button type="submit" id="dlgok" class="accent"></button>
+      </div>
+    </form>
+  </dialog>
+  <!-- "Über FormPly3D Sync": the same window as in FormPly3D and FormPly3D Vault -->
+  <dialog id="about" class="about">
+    <div class="about-bar"><span id="ab-title"></span><button id="ab-close" class="about-x" type="button" aria-label="×">×</button></div>
+    <div class="about-body">
+      <div class="about-block">
+        <p class="about-name">FormPly3D Sync <span id="ab-version"></span></p>
+        <p>© 2026 Peter Schäfer (Peter Klecks)<br><span id="ab-suite"></span></p>
+        <div class="about-links">
+          <a href="https://www.formply3d.de" target="_blank" rel="noopener noreferrer">www.FormPly3D.de</a>
+          <a href="https://www.PeterKlecks.de" target="_blank" rel="noopener noreferrer">www.PeterKlecks.de</a>
+        </div>
+      </div>
+      <div class="about-coffee">
+        <p id="ab-coffee"></p>
+        <a class="bmc" href="https://www.buymeacoffee.com/RetroPeter" target="_blank" rel="noopener noreferrer"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3.5c0 1.2 1 1.3 1 2.5M12 3.5c0 1.2 1 1.3 1 2.5"/></svg>Buy me a coffee</a>
+      </div>
+      <div class="about-block">
+        <p class="about-sub" id="ab-licence"></p>
+        <div class="about-links">
+          <a id="ab-src" href="https://github.com/RetroPeter/FormPly3D-Sync" target="_blank" rel="noopener noreferrer"></a>
+          <a id="ab-bug" href="https://github.com/RetroPeter/FormPly3D-Sync/issues" target="_blank" rel="noopener noreferrer"></a>
+          <a id="ab-lic" href="https://github.com/RetroPeter/FormPly3D-Sync/blob/main/THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener noreferrer"></a>
+        </div>
+      </div>
+      <hr>
+      <div class="about-block">
+        <p class="about-head" id="ab-head"></p>
+        <div class="about-notes" id="ab-notes"></div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

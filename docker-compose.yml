@@ -1,0 +1,75 @@
+# FormPly3D Sync – Beispiel für Docker Compose
+#
+# Das ist die empfohlene Einrichtung für einen Heimserver oder ein NAS: HTTPS direkt im
+# Container, Zugriff aus dem Heimnetz und per VPN. Weitere Varianten liegen in deploy/.
+#
+#   1. Diese Datei in einen leeren Ordner legen und unten FORMPLY_TLS_HOSTS anpassen.
+#   2. docker compose up -d
+#   3. Im Browser https://<adresse>:9090 öffnen und das Admin-Konto anlegen.
+#      Der Browser warnt beim ersten Mal vor dem selbstsignierten Zertifikat, das ist
+#      erwartet. Den Fingerabdruck zeigt: docker exec formply3d-sync formply-sync tls fingerprint
+#   4. In der App Server-Adresse, Benutzer, Passwort und Fingerabdruck eintragen.
+
+services:
+  formply3d-sync:
+    image: ghcr.io/retropeter/formply3d-sync:latest
+    # Selbst bauen statt das fertige Image zu ziehen (im geklonten Repo):
+    # build: .
+    container_name: formply3d-sync
+    restart: unless-stopped
+
+    # Synology & Co.: mit einem Ordner statt Volume (unten) als dein NAS-Benutzer laufen,
+    # dem der Ordner gehört. Die Nummern zeigt "id" im Terminal (Synology: meist 1026:100).
+    # user: "1026:100"
+
+    ports:
+      - "9090:9090"
+
+    environment:
+      # Betriebsart: https (Standard), lan (nur Heimnetz, ohne TLS) oder proxy
+      # (hinter Caddy/Traefik, siehe deploy/docker-compose.caddy.yml)
+      FORMPLY_MODE: https
+
+      # Namen und IP-Adressen, unter denen die Geräte den Server erreichen.
+      # Sie kommen in das selbstsignierte Zertifikat.
+      FORMPLY_TLS_HOSTS: "nas.local,192.168.1.10"
+
+      # Statusseite und Kontenverwaltung im Browser:
+      #   lan = nur aus dem Heimnetz und den Netzen in FORMPLY_ALLOWED_CIDRS (empfohlen)
+      #   on  = überall, wo der Server erreichbar ist
+      #   off = abgeschaltet
+      FORMPLY_WEB: lan
+
+      # Nur diese Client-Netze zulassen, z. B. Heimnetz + Tailscale:
+      # FORMPLY_ALLOWED_CIDRS: "192.168.1.0/24,100.64.0.0/10"
+
+      # Eigenes Zertifikat statt selbstsigniert (Ordner unten unter volumes einbinden):
+      # FORMPLY_TLS_CERT: /certs/fullchain.pem
+      # FORMPLY_TLS_KEY: /certs/privkey.pem
+
+      # Größte Datei in MiB und aufbewahrte Fassungen pro Design:
+      # FORMPLY_MAX_BLOB_MB: "1024"
+      # FORMPLY_KEEP_REVISIONS: "10"
+
+      # FormPly3D Vault: Fassungen pro Datei und Tage im Papierkorb (0 = kein Papierkorb):
+      # FORMPLY_VAULT_KEEP_REVISIONS: "3"
+      # FORMPLY_VAULT_TRASH_DAYS: "60"
+
+      # Zeitzone für die Logs:
+      TZ: Europe/Berlin
+
+    volumes:
+      # Konten, verschlüsselte Designs und das Zertifikat. Dieses Volume sichern.
+      - formply-data:/data
+      # Statt des Volumes ein Ordner, z. B. auf einer Synology: die Zeile darüber durch diese
+      # ersetzen und oben "user:" einschalten (siehe README, „Ordner statt Volume“):
+      # - /volume1/docker/formply3d-sync/data:/data
+      # - ./certs:/certs:ro
+
+    # Härtung: kein Root, schreibgeschütztes Dateisystem, keine Zusatzrechte
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  formply-data:
