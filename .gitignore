@@ -1,0 +1,6 @@
+data/
+/formply-sync
+/formply-sync-cli
+*.exe
+rust/formply-sync/target/
+rust/formply-sync/Cargo.lock

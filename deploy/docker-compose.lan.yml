@@ -1,0 +1,29 @@
+# Variante B: nur im lokalen Netz, ohne TLS.
+# Der Server nimmt ausschließlich Verbindungen aus privaten Netzen an
+# (10/8, 172.16/12, 192.168/16, fc00::/7, Link-Local, Loopback).
+# Die Designs bleiben trotzdem Ende-zu-Ende-verschlüsselt; ungeschützt sind
+# nur Kontopasswort und Token im LAN. Für WLAN mit Gästen besser Variante A nutzen.
+#
+# network_mode: host ist wichtig: Bei Docker-Portweiterleitung kann die
+# echte Absenderadresse verloren gehen, dann sähe jeder Zugriff "lokal" aus.
+services:
+  formply3d-sync:
+    image: ghcr.io/retropeter/formply3d-sync:latest
+    # selbst gebaut statt fertig gezogen: die Zeile darunter einschalten
+    # build: ..
+    container_name: formply3d-sync
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      FORMPLY_MODE: lan
+      FORMPLY_LISTEN: ":9090"
+      # Enger fassen, wenn möglich:
+      # FORMPLY_ALLOWED_CIDRS: "192.168.1.0/24"
+    volumes:
+      - formply-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  formply-data:

@@ -1,0 +1,15 @@
+{
+  "passphrase": "FormPly 3D test passphrase",
+  "salt_b64": "AAECAwQFBgcICQoLDA0ODw==",
+  "iterations": 600000,
+  "blob_key_hex": "3c668b05704337ba7bd1257b8b7650bf446aad9892f46fa8bbc6dbd23e308191",
+  "meta_key_hex": "6b766fc0ce3be8945e2913d8c07afca20db60f9437079cf27879f3af0f6f0d98",
+  "check_key_hex": "b53210a19fc18f31b9407a56a2d436acf1f21f4b46cfd80c4320bb39f3172983",
+  "item_id": "fVectorItem01",
+  "base_nonce_hex": "000102030405060708090a0b",
+  "plaintext_hex": "48656c6c6f20466f726d506c79203344",
+  "blob_hex": "4650453101000102030405060708090a0beeb849d9bd3ad807958178e3950d003b15ea8efcf8ecdfd521d4062094eb6089",
+  "meta_nonce_hex": "0f0e0d0c0b0a090807060504",
+  "meta_plaintext": "{\"v\":1,\"path\":\"Halterung.formply\"}",
+  "meta_b64": "Dw4NDAsKCQgHBgUE346HLNqqYYmVJt/eQG+gGXjRm2mNQzqQqhxetwN75W0vfOa83yXmIeQpkjQ/am8O2dk="
+}
