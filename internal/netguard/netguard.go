@@ -99,7 +99,8 @@ type Guard struct {
 	TrustedProxies []netip.Prefix
 }
 
-func remoteAddr(r *http.Request) (netip.Addr, bool) {
+// RemoteAddr is the address of the TCP peer.
+func RemoteAddr(r *http.Request) (netip.Addr, bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -111,27 +112,48 @@ func remoteAddr(r *http.Request) (netip.Addr, bool) {
 	return a.Unmap(), true
 }
 
-// ClientIP returns the client's address: the TCP peer, or in proxy mode the
+// forwardedClient is the address the proxy appended to X-Forwarded-For, if any: the last entry
+// of the last header line. Some proxies add a line of their own instead of extending the one
+// the client sent, so reading only the first line would trust the client's own claim.
+func forwardedClient(r *http.Request) (netip.Addr, bool) {
+	lines := r.Header.Values("X-Forwarded-For")
+	if len(lines) == 0 {
+		return netip.Addr{}, false
+	}
+	parts := strings.Split(lines[len(lines)-1], ",")
+	c, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1]))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return c.Unmap(), true
+}
+
+// ClientAddr returns the client's address: the TCP peer, or in proxy mode the
 // last address the trusted proxy appended to X-Forwarded-For.
-func (g *Guard) ClientIP(r *http.Request) string {
-	a, ok := remoteAddr(r)
+func (g *Guard) ClientAddr(r *http.Request) (netip.Addr, bool) {
+	a, ok := RemoteAddr(r)
 	if !ok {
-		return r.RemoteAddr
+		return netip.Addr{}, false
 	}
 	if g.Mode == ModeProxy && contains(g.TrustedProxies, a) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if c, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
-				return c.Unmap().String()
-			}
+		if c, ok := forwardedClient(r); ok {
+			return c, true
 		}
 	}
-	return a.String()
+	return a, true
+}
+
+// ClientIP is ClientAddr as text, for the log.
+func (g *Guard) ClientIP(r *http.Request) string {
+	if a, ok := g.ClientAddr(r); ok {
+		return a.String()
+	}
+	return r.RemoteAddr
 }
 
 // Check returns "" when the request may proceed, else a reason.
 func (g *Guard) Check(r *http.Request) string {
-	a, ok := remoteAddr(r)
+	a, ok := RemoteAddr(r)
 	if !ok {
 		return "unknown client address"
 	}
@@ -147,11 +169,14 @@ func (g *Guard) Check(r *http.Request) string {
 		if !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			return "HTTPS is required"
 		}
-		if len(g.Allowed) > 0 {
-			c, err := netip.ParseAddr(g.ClientIP(r))
-			if err != nil || !contains(g.Allowed, c) {
-				return "client address not allowed"
-			}
+		// without the client's address the request would pass as coming from the proxy
+		// itself (a private address) and reach the home-only pages from the internet
+		c, ok := forwardedClient(r)
+		if !ok {
+			return "the proxy must pass the client address (X-Forwarded-For)"
+		}
+		if len(g.Allowed) > 0 && !contains(g.Allowed, c) {
+			return "client address not allowed"
 		}
 	case ModeHTTPS:
 		if len(g.Allowed) > 0 && !contains(g.Allowed, a) {

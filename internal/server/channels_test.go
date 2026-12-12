@@ -240,7 +240,7 @@ func TestVaultTrashRestoreAndPurge(t *testing.T) {
 		tr[0].ExpiresAt.Sub(tr[0].DeletedAt) != 60*24*time.Hour {
 		t.Fatalf("trash %+v %v", tr, err)
 	}
-	// the design channel has no trash
+	// no design was deleted, so the design trash is empty
 	if tr, _ := design.Trash(ctx); len(tr) != 0 {
 		t.Fatalf("design trash %+v", tr)
 	}
@@ -296,7 +296,7 @@ func userID(t *testing.T, e *env) string {
 	return ""
 }
 
-func TestDesignDeleteHasNoTrash(t *testing.T) {
+func TestDesignDeleteGoesToTrash(t *testing.T) {
 	e := newChanEnv(t)
 	ctx := context.Background()
 	design := e.loginCh(t, "PC", "")
@@ -304,11 +304,17 @@ func TestDesignDeleteHasNoTrash(t *testing.T) {
 	if _, err := design.Delete(ctx, "d", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := design.Restore(ctx, "d"); !client.IsNotFound(err) {
+	// a deleted design stays restorable from the trash (the status page, admin) for 60 days
+	tr, err := design.Trash(ctx)
+	if err != nil || len(tr) != 1 || tr[0].ID != "d" || tr[0].ExpiresAt.Sub(tr[0].DeletedAt) != 60*24*time.Hour {
+		t.Fatalf("design trash %+v %v", tr, err)
+	}
+	if _, err := design.Restore(ctx, "d"); err != nil {
 		t.Fatalf("design restore: %v", err)
 	}
-	if n, _, _ := e.st.Stored(userID(t, e)); n != 0 {
-		t.Fatalf("design blobs kept: %d", n)
+	// restored: back in the normal listing, no longer in the trash
+	if tr, _ := design.Trash(ctx); len(tr) != 0 {
+		t.Fatalf("still in trash after restore: %+v", tr)
 	}
 }
 

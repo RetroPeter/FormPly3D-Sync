@@ -1,13 +1,13 @@
 # FormPly3D Sync Server
 # Build:  docker build -t formply3d-sync .
-# Image:  statisch gelinktes Go-Binary auf distroless, läuft ohne Root (UID 65532).
+# Image:  statically linked Go binary on distroless, runs without root (UID 65532).
 
-FROM golang:1.24-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
 COPY . .
-ARG VERSION=1.0.6
+ARG VERSION=1.0.7
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/RetroPeter/FormPly3D-Sync/internal/server.Version=${VERSION}" \
       -o /out/formply-sync ./cmd/formply-sync \

@@ -1,7 +1,7 @@
 # NOTICE
 
 FormPly3D Sync
-Copyright © 2026 Peter Schäfer (Peter Klecks)
+Copyright © 2026 Peter Schäfer (RetroPeter)
 https://github.com/RetroPeter/FormPly3D-Sync
 
 This program is free software: you can redistribute it and/or modify it under the terms of

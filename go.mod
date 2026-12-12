@@ -1,3 +1,3 @@
 module github.com/RetroPeter/FormPly3D-Sync
 
-go 1.24.7
+go 1.27.5

@@ -224,6 +224,8 @@ pub enum Note {
     Checked,
     /// The server is not reachable; the kept passphrase unlocked the keys anyway.
     Offline(String),
+    /// The server is not reachable yet; another try follows after `secs` seconds.
+    Retrying { error: String, secs: u64 },
     /// See [`SyncError::MassDelete`] and [`Status::mass_delete`].
     MassDelete { gone: usize, tracked: usize },
     FolderMissing(PathBuf),
@@ -257,6 +259,8 @@ impl Note {
             Note::Checked => t("Angemeldet: Konto und Sync-Passphrase stimmen", "Signed in: account and sync passphrase are right"),
             Note::Offline(e) if english => format!("Server not reachable ({e}), unlocked with the kept passphrase"),
             Note::Offline(e) => format!("Server nicht erreichbar ({e}), mit der gemerkten Passphrase entsperrt"),
+            Note::Retrying { error, secs } if english => format!("Server not reachable ({error}), trying again in {secs} s"),
+            Note::Retrying { error, secs } => format!("Server nicht erreichbar ({error}), neuer Versuch in {secs} s"),
             Note::MassDelete { gone, tracked } if english => format!("{gone} of {tracked} synced files are missing from the folder: waiting for your decision"),
             Note::MassDelete { gone, tracked } => format!("{gone} von {tracked} abgeglichenen Dateien fehlen im Ordner: wartet auf deine Entscheidung"),
             Note::FolderMissing(d) if english => format!("Folder not found: {}", d.display()),
@@ -427,17 +431,13 @@ impl Run {
     }
 
     fn work(self, rx: &Receiver<Cmd>) {
-        let connected = self.connect();
         let Some(folder) = self.job.folder.clone() else {
+            let connected = self.connect();
             self.check(connected);
             return self.alive.store(false, Ordering::Relaxed);
         };
-        let (client, keys) = match connected {
-            Ok(c) => c,
-            Err(Failed::Unreachable(e) | Failed::Refused(e)) => {
-                self.alive.store(false, Ordering::Relaxed);
-                return self.set(Phase::Error, &Note::Error(e));
-            }
+        let Some((client, keys)) = self.connect_for_sync(rx) else {
+            return self.alive.store(false, Ordering::Relaxed);
         };
         if self.job.create_folder
             && let Err(e) = std::fs::create_dir_all(&folder)
@@ -509,6 +509,36 @@ impl Run {
                     }
                 }
                 next = rx.try_recv().ok();
+            }
+        }
+    }
+
+    /// Signs in for a folder that keeps syncing. An account that signed in before keeps
+    /// trying while the server is not reachable (offline, the NAS still asleep), with a
+    /// growing pause, instead of giving up until the app restarts; "Sync now" tries at once.
+    /// A first sign-in or a refusal (wrong password, untrusted certificate) ends here, so the
+    /// form shows again. None when it ended or was stopped.
+    fn connect_for_sync(&self, rx: &Receiver<Cmd>) -> Option<(Client, Keys)> {
+        const FIRST: Duration = Duration::from_secs(5);
+        const LONGEST: Duration = Duration::from_secs(300);
+        let mut wait = FIRST;
+        loop {
+            let error = match self.connect() {
+                Ok(c) => return Some(c),
+                Err(Failed::Unreachable(e)) if self.job.account.token.is_some() => e,
+                Err(Failed::Unreachable(e) | Failed::Refused(e)) => {
+                    self.set(Phase::Error, &Note::Error(e));
+                    return None;
+                }
+            };
+            self.set(Phase::Error, &Note::Retrying { error, secs: wait.as_secs() });
+            match rx.recv_timeout(wait) {
+                Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return None,
+                Ok(Cmd::Now) => wait = FIRST, // asked by hand: try now, then start over from short pauses
+                Ok(_) | Err(RecvTimeoutError::Timeout) => wait = (wait * 2).min(LONGEST),
+            }
+            if !self.alive.load(Ordering::Relaxed) {
+                return None;
             }
         }
     }
@@ -592,6 +622,35 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run against a port nobody listens on (the server is "off").
+    fn unreachable_run(token: Option<&str>) -> (Run, Receiver<Cmd>) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(1);
+        let account = Account { server: format!("https://127.0.0.1:{port}"), token: token.map(Into::into), ..Account::default() };
+        let app = App { name: "test", channel: "design", scope: Scope::Designs, needs_channels: false };
+        let job = Job { app, account, password: String::new(), passphrase: String::new(), folder: None, create_folder: false };
+        let (tx, rx) = channel();
+        let run = Run { job, status: Arc::new(Mutex::new(Status::default())), english: || false, tx, alive: Arc::new(AtomicBool::new(true)) };
+        (run, rx)
+    }
+
+    #[test]
+    fn a_first_sign_in_to_an_unreachable_server_ends_at_once() {
+        let (run, rx) = unreachable_run(None);
+        assert!(run.connect_for_sync(&rx).is_none());
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(s.phase, Phase::Error);
+        assert!(!s.message.contains("neuer Versuch"), "{}", s.message);
+    }
+
+    #[test]
+    fn a_known_account_waits_for_the_server_and_can_be_stopped() {
+        let (run, rx) = unreachable_run(Some("t"));
+        run.tx.send(Cmd::Stop).ok(); // stops during the first pause instead of after 5 s
+        assert!(run.connect_for_sync(&rx).is_none());
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(s.message.contains("neuer Versuch in 5 s"), "{}", s.message);
+    }
 
     #[test]
     fn fingerprints_are_grouped() {

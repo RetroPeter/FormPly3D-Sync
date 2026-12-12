@@ -35,6 +35,22 @@ func TestProxy(t *testing.T) {
 	if ip := g.ClientIP(r); ip != "203.0.113.9" {
 		t.Errorf("client ip %s", ip)
 	}
+	// a proxy that adds a header line of its own: the client's line before it is only a claim
+	r.Header.Set("X-Forwarded-For", "192.168.1.5")
+	r.Header.Add("X-Forwarded-For", "203.0.113.9")
+	if ip := g.ClientIP(r); ip != "203.0.113.9" {
+		t.Errorf("client ip with a forged first line: %s", ip)
+	}
+	// a proxied request without the client address must not pass as the (private) proxy
+	r.Header.Del("X-Forwarded-For")
+	if g.Check(r) == "" {
+		t.Error("proxied request without X-Forwarded-For accepted")
+	}
+	r.Header.Set("X-Forwarded-For", "not-an-address")
+	if g.Check(r) == "" {
+		t.Error("proxied request with unreadable X-Forwarded-For accepted")
+	}
+	r.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.9")
 	r.RemoteAddr = "203.0.113.50:1"
 	if g.Check(r) == "" {
 		t.Error("direct connection bypassing the proxy accepted")

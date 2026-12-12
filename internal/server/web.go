@@ -4,7 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
-	"net/netip"
+	"strings"
 
 	"github.com/RetroPeter/FormPly3D-Sync/internal/netguard"
 )
@@ -19,7 +19,7 @@ var webFiles embed.FS
 // The page may load its own script and style and talk to this server, nothing else. Inline style
 // is allowed so a password manager's icons in the fields keep their look (Firefox applies this
 // policy to them too); scripts stay limited to the page's own.
-const webCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; " +
+const webCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func webHandler() http.Handler {
@@ -27,7 +27,15 @@ func webHandler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	return http.StripPrefix("/ui/", http.FileServerFS(sub))
+	files := http.StripPrefix("/ui/", http.FileServerFS(sub))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// the page itself, not a listing of its folders
+		if r.URL.Path != "/ui/" && strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
 }
 
 // webOnly serves h where the web UI is allowed: in "lan" only to clients on a private network
@@ -45,15 +53,10 @@ func (s *Server) webOnly(h http.Handler) http.Handler {
 }
 
 func (s *Server) private(r *http.Request) bool {
-	a, err := netip.ParseAddr(s.clientIP(r))
-	if err != nil {
-		ap, err2 := netip.ParseAddrPort(s.clientIP(r))
-		if err2 != nil {
-			return false
-		}
-		a = ap.Addr()
+	a, ok := s.clientAddr(r)
+	if !ok {
+		return false
 	}
-	a = a.Unmap()
 	// the networks the operator allowed (a VPN, say) count as home too
 	if g := s.cfg.Guard; g != nil {
 		for _, p := range g.Allowed {

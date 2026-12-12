@@ -484,8 +484,13 @@ impl Syncer {
             let (id, item_seq) = (it.id.clone(), it.seq);
             match self.pull(&mut st, &mut by_id, &mut rep, it) {
                 Ok(()) => {}
-                // the item itself does not open (metadata, checksum): the others still come
-                Err(e @ (SyncError::Crypto(_) | SyncError::Other(_))) => (self.log)(format!("Übersprungen: {id}: {e}")),
+                // the item's own content does not open (wrong key, broken metadata, checksum):
+                // skip it, the rest still come. A transient failure (a dropped download, a full
+                // disk: CryptoError::Io, SyncError::Io, an API error) is not skipped for good but
+                // falls through to the arm below, which stops here and retries on the next run.
+                Err(e @ (SyncError::Crypto(crate::e2ee::CryptoError::Decrypt | crate::e2ee::CryptoError::Format(_)) | SyncError::Other(_))) => {
+                    (self.log)(format!("Übersprungen: {id}: {e}"))
+                }
                 Err(e) => {
                     // keep what came so far; the next run starts at this item
                     if item_seq > 0 {

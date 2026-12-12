@@ -2,7 +2,7 @@
 sync.example.de {
 	encode zstd gzip
 	reverse_proxy formply3d-sync:9090 {
-		# Live-Updates (Server-Sent Events) nicht puffern
+		# do not buffer live updates (Server-Sent Events)
 		flush_interval -1
 	}
 }

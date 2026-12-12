@@ -66,7 +66,9 @@ func DefaultChannels(keepDesign int) map[string]ChannelPolicy {
 		keepDesign = 10
 	}
 	return map[string]ChannelPolicy{
-		DefaultChannel: {KeepRevisions: keepDesign},
+		// designs keep a 60-day server trash too, so a design deleted by mistake can be
+		// restored in the web interface before it is gone for good
+		DefaultChannel: {KeepRevisions: keepDesign, TrashDays: 60},
 		"vault":        {KeepRevisions: 3, TrashDays: 60},
 	}
 }
@@ -353,8 +355,9 @@ func (s *Store) loadIndex(uid string) (*index, error) {
 	case !os.IsNotExist(err):
 		return nil, err
 	}
-	// replay changes written after the last index.json; a torn last line (crash while
-	// appending) was never acknowledged to a client and is skipped
+	// replay changes written after the last index.json. A torn line (a crash while appending)
+	// was never acknowledged to a client, so skip it and carry on: later appends sit after it
+	// in the file and must still be replayed (a second crash before compaction would lose them).
 	if b, err := os.ReadFile(s.journalPath(uid)); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.TrimSpace(line) == "" {
@@ -362,7 +365,7 @@ func (s *Store) loadIndex(uid string) (*index, error) {
 			}
 			var e journalEntry
 			if json.Unmarshal([]byte(line), &e) != nil || e.Item == nil {
-				break
+				continue
 			}
 			ix.Items[e.Item.ID] = e.Item
 			if e.Seq > ix.Seq {

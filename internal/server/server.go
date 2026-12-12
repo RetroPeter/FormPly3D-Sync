@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "1.0.6"
+var Version = "1.0.7"
 
 // Config configures the HTTP layer.
 type Config struct {
@@ -33,6 +34,9 @@ type Config struct {
 	WebUI string
 	// Pin is the fingerprint of a self-signed certificate, which the apps need; empty otherwise.
 	Pin string
+	// BodyTimeout is how long a request body may take to arrive (default 30 s). Transfers of
+	// signed-in devices and the event stream are exempt.
+	BodyTimeout time.Duration
 	// RotateTLS replaces the self-signed certificate with one on a new key and returns the new
 	// fingerprint. Nil when the server does not use a self-signed certificate.
 	RotateTLS func() (string, error)
@@ -55,6 +59,9 @@ func New(st *store.Store, cfg Config) *Server {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if cfg.BodyTimeout <= 0 {
+		cfg.BodyTimeout = 30 * time.Second
 	}
 	s := &Server{cfg: cfg, st: st, hub: newHub(), login: newLimiter(10, 15*time.Minute), mux: http.NewServeMux()}
 	s.pin.Store(&cfg.Pin)
@@ -99,6 +106,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	rw := &statusWriter{ResponseWriter: w, status: 200}
+	// a body must arrive in time, or a client could hold a connection for ever by sending it
+	// byte by byte; transfers and the event stream lift the limit once the device is known
+	http.NewResponseController(rw).SetReadDeadline(start.Add(s.cfg.BodyTimeout))
 	var next http.Handler = s.mux
 	if s.cfg.Guard != nil {
 		next = s.cfg.Guard.Middleware(next)
@@ -126,11 +136,26 @@ func (w *statusWriter) Flush() {
 }
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-func (s *Server) clientIP(r *http.Request) string {
+// clientAddr is the client's address as the network guard sees it (behind a trusted proxy:
+// the forwarded one).
+func (s *Server) clientAddr(r *http.Request) (netip.Addr, bool) {
 	if s.cfg.Guard != nil {
-		return s.cfg.Guard.ClientIP(r)
+		return s.cfg.Guard.ClientAddr(r)
+	}
+	return netguard.RemoteAddr(r)
+}
+
+// clientIP is clientAddr as text, for the log.
+func (s *Server) clientIP(r *http.Request) string {
+	if a, ok := s.clientAddr(r); ok {
+		return a.String()
 	}
 	return r.RemoteAddr
+}
+
+// unhurried lifts the body timeout for a transfer or a stream of a signed-in device.
+func unhurried(w http.ResponseWriter) {
+	http.NewResponseController(w).SetReadDeadline(time.Time{})
 }
 
 // ---------- helpers ----------
@@ -216,21 +241,39 @@ func accountOf(u store.User) accountResp {
 	return accountResp{UserID: u.ID, Username: u.Name, E2ESalt: u.E2ESalt, KeyCheck: u.KeyCheck, Admin: u.Admin}
 }
 
-// refuseBlocked answers 429 while ip has too many failed password checks.
-func (s *Server) refuseBlocked(w http.ResponseWriter, ip string) bool {
-	wait := s.login.blocked(ip)
-	if wait <= 0 {
-		return false
+// limitKey is what password checks are counted by: the client's address, or for IPv6 its /64
+// (one line usually has a whole /64, so single addresses would be no limit at all).
+func (s *Server) limitKey(r *http.Request) string {
+	a, ok := s.clientAddr(r)
+	if !ok {
+		return r.RemoteAddr
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-	writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many failed logins, try again later")
-	return true
+	if a.Is6() {
+		if p, err := a.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return a.String()
+}
+
+// passwordSlot reserves a password check for the client (see limiter.begin) or answers 429.
+// The caller releases the slot when the check is done.
+func (s *Server) passwordSlot(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+	key := s.limitKey(r)
+	if wait := s.login.begin(key); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many failed logins, try again later")
+		return nil, false
+	}
+	return func() { s.login.done(key) }, true
 }
 
 func (s *Server) loginRoute(w http.ResponseWriter, r *http.Request) {
-	if s.refuseBlocked(w, s.clientIP(r)) {
+	release, ok := s.passwordSlot(w, r)
+	if !ok {
 		return
 	}
+	defer release()
 	var req loginReq
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, "bad_request", "invalid JSON body")
@@ -244,7 +287,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, req *loginR
 	ip := s.clientIP(r)
 	d, tok, err := s.st.Login(req.Username, req.Password, req.DeviceName, req.App)
 	if errors.Is(err, store.ErrBadLogin) {
-		s.login.fail(ip)
+		s.login.fail(s.limitKey(r))
 		s.cfg.Logger.Warn("login failed", "user", req.Username, "client", ip)
 		writeErr(w, http.StatusUnauthorized, "bad_login", "invalid username or password")
 		return
@@ -394,6 +437,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	unhurried(w)
 	it, f, err := s.st.Get(deviceOf(r).UserID, ch, r.PathValue("id"))
 	switch {
 	case errors.Is(err, store.ErrBadID):
@@ -458,6 +502,7 @@ func (s *Server) putItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta := r.Header.Get("X-FormPly-Meta")
+	unhurried(w)
 	it, err := s.st.Put(d.UserID, d.ID, ch, id, pre, meta, r.Body, s.cfg.MaxBlobBytes)
 	switch {
 	case errors.Is(err, store.ErrBadID):
@@ -613,6 +658,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	rc := http.NewResponseController(w)
 	rc.SetWriteDeadline(time.Time{}) // the stream outlives the normal write timeout
+	rc.SetReadDeadline(time.Time{})  // and the body timeout
 	seq, err := s.st.Seq(d.UserID)
 	if err != nil {
 		s.internal(w, err)
@@ -648,14 +694,15 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 // ---------- login rate limiting ----------
 
 type limiter struct {
-	mu     sync.Mutex
-	max    int
-	window time.Duration
-	fails  map[string][]time.Time
+	mu       sync.Mutex
+	max      int
+	window   time.Duration
+	fails    map[string][]time.Time
+	inflight map[string]int
 }
 
 func newLimiter(max int, window time.Duration) *limiter {
-	return &limiter{max: max, window: window, fails: map[string][]time.Time{}}
+	return &limiter{max: max, window: window, fails: map[string][]time.Time{}, inflight: map[string]int{}}
 }
 
 func (l *limiter) prune(ip string, now time.Time) []time.Time {
@@ -673,15 +720,35 @@ func (l *limiter) prune(ip string, now time.Time) []time.Time {
 	return ts
 }
 
-func (l *limiter) blocked(ip string) time.Duration {
+// begin reserves a slot for a password check from ip. Recent failures and the checks already
+// in flight for that ip both count toward max, so a burst of parallel guesses cannot all slip
+// through between the check and fail() (and cannot tie up more than max password hashes at
+// once). Returns how long to wait when no slot is free; then nothing was reserved and done
+// must not be called.
+func (l *limiter) begin(ip string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
 	ts := l.prune(ip, now)
-	if len(ts) < l.max {
-		return 0
+	if len(ts)+l.inflight[ip] >= l.max {
+		if len(ts) == 0 {
+			return time.Second // only concurrent checks: slots free up as they finish
+		}
+		return l.window - now.Sub(ts[0])
 	}
-	return l.window - now.Sub(ts[0])
+	l.inflight[ip]++
+	return 0
+}
+
+// done releases a slot reserved by begin.
+func (l *limiter) done(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.inflight[ip] <= 1 {
+		delete(l.inflight, ip)
+	} else {
+		l.inflight[ip]--
+	}
 }
 
 func (l *limiter) fail(ip string) {

@@ -30,7 +30,7 @@ halten ihre Daten aber in getrennten **Kanälen**:
 
 | Kanal | App | Verlauf | Papierkorb |
 |---|---|---|---|
-| `design` | FormPly3D (Windows, iPad, iPhone) | letzte 10 Fassungen | nein, Löschen wirkt sofort |
+| `design` | FormPly3D (Windows, Mac, iPad, iPhone, Android) | letzte 10 Fassungen | 60 Tage wiederherstellbar |
 | `vault` | FormPly3D Vault | letzte 3 Fassungen | 60 Tage wiederherstellbar |
 
 - Eine App sieht nur ihren eigenen Kanal: Änderungen, Live-Updates und Downloads
@@ -56,8 +56,10 @@ halten ihre Daten aber in getrennten **Kanälen**:
 - **Zwei Apps, ein Konto:** FormPly3D gleicht Designs (`.formply`), 3D-Modelle (STEP, IGES,
   STL, 3MF, OBJ, glTF) und DXF ab, FormPly3D Vault die ganze Modellbibliothek samt Vorschauen,
   Fotos und Anleitungen. Beide in getrennten [Kanälen](#kanäle)
-- **Papierkorb für den Vault:** Gelöschte Vault-Dateien bleiben 60 Tage wiederherstellbar,
-  danach räumt der Server sie selbst auf. In der Weboberfläche lässt er sich sofort leeren
+- **Papierkorb für Designs und Vault:** Gelöschte Designs und Vault-Dateien bleiben 60 Tage
+  wiederherstellbar, danach räumt der Server sie selbst auf. Versehentlich gelöschte Designs
+  holt ihr in der Weboberfläche unter „Gelöschte Designs“ zurück; beim nächsten Abgleich
+  kommen sie wieder auf die Geräte. Beide Papierkörbe lassen sich dort auch sofort leeren
 - **Vault-Daten leeren:** Liegt die Bibliothek inzwischen auf einer NAS, entfernt ein Knopf in
   der Weboberfläche alle Vault-Dateien des Kontos vom Server. Die Dateien auf den Geräten und
   die FormPly3D-Designs bleiben
@@ -102,7 +104,7 @@ Heimnetz.
 
 | Bereich | Wer | Was |
 |---|---|---|
-| **Übersicht** | jedes Konto | je eine Kachelreihe für FormPly3D (Designs, Fassungen, Server) und FormPly3D Vault (Dateien, Fassungen, Papierkorb) mit „Papierkorb leeren“ und „Vault-Daten leeren“ (jeweils mit Rückfrage), Speicher mit Verlauf, Version, Server-Adresse und Fingerabdruck für die App, angemeldete Geräte mit App (sperren); Admins können im Heimnetz den Fingerabdruck zurücksetzen |
+| **Übersicht** | jedes Konto | je eine Kachelreihe für FormPly3D (Designs, Fassungen, Server) und FormPly3D Vault (Dateien, Fassungen, Papierkorb) mit „Papierkorb leeren“ und „Vault-Daten leeren“ (jeweils mit Rückfrage), „Gelöschte Designs“ zum Wiederherstellen (nur solange etwas darin liegt), Speicher mit Verlauf, Version, Server-Adresse und Fingerabdruck für die App, angemeldete Geräte mit App (sperren); Admins können im Heimnetz den Fingerabdruck zurücksetzen |
 | **Mein Konto** | jedes Konto | eigenes Passwort ändern (die anderen Geräte werden abgemeldet), Stand der Sync-Passphrase |
 | **Konten** | Admins | Konten anlegen, Passwort setzen, Admin-Rechte geben/entziehen, Passphrase zurücksetzen, löschen, Geräte aufklappen und sperren |
 
@@ -148,7 +150,7 @@ Von unterwegs am sichersten über ein VPN wie WireGuard oder Tailscale und den
 | `FORMPLY_TLS_HOSTS` | leer | Namen und IPs für das selbstsignierte Zertifikat, durch Komma getrennt |
 | `FORMPLY_TLS_CERT`, `FORMPLY_TLS_KEY` | leer | eigenes Zertifikat; leer = selbstsigniert in `/data/tls` |
 | `FORMPLY_ALLOWED_CIDRS` | `lan`: private Netze | nur diese Client-Netze zulassen |
-| `FORMPLY_TRUSTED_PROXIES` | private Netze | wer im `proxy`-Modus verbinden darf |
+| `FORMPLY_TRUSTED_PROXIES` | private Netze | wer im `proxy`-Modus verbinden darf; der Proxy muss `X-Forwarded-Proto` und `X-Forwarded-For` setzen (Caddy und Traefik tun das von selbst) |
 | `FORMPLY_WEB` | `lan` | Weboberfläche: `lan` (Heimnetz und erlaubte Netze), `on` (überall) oder `off` |
 | `FORMPLY_MAX_BLOB_MB` | `1024` | größte Datei in MiB |
 | `FORMPLY_KEEP_REVISIONS` | `10` | aufbewahrte Fassungen pro Design (Kanal `design`) |
@@ -234,6 +236,12 @@ docker compose pull && docker compose up -d
 
 - Weboberfläche und Kontenverwaltung sind standardmäßig nur aus privaten Netzen erreichbar,
   die Ersteinrichtung immer nur aus dem Heimnetz
+- Das setzt voraus, dass der Server die echte Adresse des Absenders sieht. Manche
+  Docker-Umgebungen reichen stattdessen die Adresse des Docker-Netzes durch (Docker Desktop,
+  Docker ohne Root, IPv6 über die Portweiterleitung); dann sähe jeder Zugriff wie einer aus
+  dem Heimnetz aus. Ist der Server aus dem Internet erreichbar, prüfe im Log
+  (`docker logs formply3d-sync`), ob bei `client=` deine echte Adresse steht. Wenn nicht:
+  `network_mode: host` verwenden oder `FORMPLY_WEB: "off"` setzen
 - Passwörter werden mit PBKDF2-SHA256 (600 000 Runden) gespeichert. Nach zu vielen
   Fehlversuchen sperrt der Server die Adresse für 15 Minuten
 - Jede Kontenänderung steht mit Admin-Name und Adresse im Log (`docker logs formply3d-sync`)
@@ -245,20 +253,21 @@ Sicherheitslücken bitte nicht als öffentliches Issue melden, sondern direkt an
 ## Build (GitHub Actions)
 
 `.github/workflows/release.yml` prüft den Code (`go vet`, `go test`) und baut das Image für
-amd64 und arm64. Es läuft bei jedem Push auf `main`, der den Server ändert (nicht bei reinen
-README-Änderungen), bei einem Versions-Tag `v1.2.3` und manuell über
-„Run workflow“.
+amd64 und arm64. Ein Push auf `main`, der den Server ändert (nicht bei reinen
+README-Änderungen), prüft nur. Gebaut und veröffentlicht wird das Image bei einem Versions-Tag
+`v1.2.3` und manuell über „Run workflow“, damit kein automatisches Update einen ungetesteten
+Stand bekommt.
 
 Das Image heißt wie das Repo (`ghcr.io/retropeter/formply3d-sync`) und bekommt die Tags
-`latest`, die Version aus der Datei `VERSION` (zum Beispiel `1.0.0`) und `1.0`. Für eine neue
-Version also `VERSION` hochzählen und pushen.
+`latest`, die Version aus dem Tag (von Hand: aus der Datei `VERSION`, zum Beispiel `1.0.0`) und
+`1.0`. Für eine neue Version also `VERSION` hochzählen, pushen und das Tag setzen.
 
 ## Selbst bauen
 
 ```bash
 git clone https://github.com/RetroPeter/FormPly3D-Sync.git && cd FormPly3D-Sync
 docker compose build          # mit "build: ." in der docker-compose.yml
-# oder ohne Docker (Go 1.24):
+# oder ohne Docker (Go 1.27):
 go test -race ./...
 FORMPLY_DATA=./data FORMPLY_MODE=lan go run ./cmd/formply-sync serve
 ```
@@ -304,7 +313,7 @@ unterstützen willst, freue ich mich über einen Kaffee.
 
 ## Lizenz
 
-© 2026 Peter Schäfer (Peter Klecks) · [www.FormPly3D.de](https://www.FormPly3D.de) · [www.PeterKlecks.de](https://www.PeterKlecks.de)
+© 2026 Peter Schäfer (RetroPeter) · [www.FormPly3D.de](https://www.FormPly3D.de) · [www.RetroPeter.de](https://www.RetroPeter.de)
 
 FormPly3D Sync ist freie Software unter der
 [GNU Affero General Public License v3.0 oder später](LICENSE) (AGPL-3.0-or-later).
@@ -314,6 +323,7 @@ davon ausgenommen (AGPL-3.0, Abschnitt 7 c und e): Wer FormPly3D Sync weitergibt
 Namen und ein eigenes Logo verwenden und darf seine Fassung nicht als das Original ausgeben.
 Offizielle Fassungen veröffentlicht nur der Urheber. Einzelheiten stehen in [`NOTICE.md`](NOTICE.md).
 
-Die Weboberfläche nutzt die Systemschriften des Geräts. Der Server hat keine Abhängigkeiten
-außer der Go-Standardbibliothek (BSD-3-Clause); ihre Lizenz und ein Hinweis zu den Paketen des
-Docker-Basis-Images stehen in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+Die Weboberfläche bringt die Schrift der Apps mit (Ubuntu Light, Ubuntu Font Licence) und
+spricht Deutsch oder Englisch, je nach Sprache des Browsers. Der Server hat keine Abhängigkeiten
+außer der Go-Standardbibliothek (BSD-3-Clause); ihre Lizenz, die der Schrift und ein Hinweis zu
+den Paketen des Docker-Basis-Images stehen in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).

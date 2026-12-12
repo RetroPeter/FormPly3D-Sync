@@ -30,7 +30,7 @@ their data in separate **channels**:
 
 | Channel | App | History | Trash |
 |---|---|---|---|
-| `design` | FormPly3D (Windows, iPad, iPhone) | last 10 versions | no, deleting is immediate |
+| `design` | FormPly3D (Windows, Mac, iPad, iPhone, Android) | last 10 versions | restorable for 60 days |
 | `vault` | FormPly3D Vault | last 3 versions | restorable for 60 days |
 
 - An app only sees its own channel: changes, live updates and downloads
@@ -56,8 +56,10 @@ their data in separate **channels**:
 - **Two apps, one account:** FormPly3D syncs designs (`.formply`), 3D models (STEP, IGES, STL,
   3MF, OBJ, glTF) and DXF, FormPly3D Vault the whole model library with previews, photos and
   instructions. Each in its own [channel](#channels)
-- **Trash for the Vault:** deleted Vault files stay restorable for 60 days, then the server
-  cleans them up by itself. The web interface can empty it right away
+- **Trash for designs and the Vault:** deleted designs and Vault files stay restorable for
+  60 days, then the server cleans them up by itself. Designs deleted by mistake come back
+  under "Deleted designs" in the web interface and return to the devices at the next sync.
+  Both trashes can be emptied there right away
 - **Empty Vault data:** once the library lives on a NAS, a button in the web interface removes
   all Vault files of the account from the server. The files on the devices and the FormPly3D
   designs stay
@@ -99,13 +101,13 @@ form only appears while there is no admin account, and only from the home networ
 
 | Area | Who | What |
 |---|---|---|
-| **Overview** | every account | one row of tiles each for FormPly3D (designs, revisions, server) and FormPly3D Vault (files, revisions, trash) with "Empty trash" and "Empty Vault data" (each asks first), storage with history, version, server address and fingerprint for the app, signed-in devices with their app (block); admins in the home network can reset the fingerprint |
+| **Overview** | every account | one row of tiles each for FormPly3D (designs, revisions, server) and FormPly3D Vault (files, revisions, trash) with "Empty trash" and "Empty Vault data" (each asks first), "Deleted designs" to restore (only while something is in it), storage with history, version, server address and fingerprint for the app, signed-in devices with their app (block); admins in the home network can reset the fingerprint |
 | **My account** | every account | change your own password (other devices are signed out), sync passphrase status |
 | **Accounts** | admins | create accounts, set passwords, grant/revoke admin rights, reset the passphrase, delete, unfold and block devices |
 
 So nobody locks themselves out: admins change their own account under "My account", the last
 admin account always stays, and deleting an account means typing its name. The browser
-sign-in only lasts for the tab. (The interface is in German.)
+sign-in only lasts for the tab. The interface speaks German or English, by the browser's language.
 
 ## Connect the app
 
@@ -144,7 +146,7 @@ On the road, a VPN such as WireGuard or Tailscale with the `https` mode is safes
 | `FORMPLY_TLS_HOSTS` | empty | names and IPs for the self-signed certificate, comma-separated |
 | `FORMPLY_TLS_CERT`, `FORMPLY_TLS_KEY` | empty | your own certificate; empty = self-signed in `/data/tls` |
 | `FORMPLY_ALLOWED_CIDRS` | `lan`: private networks | only accept these client networks |
-| `FORMPLY_TRUSTED_PROXIES` | private networks | who may connect in `proxy` mode |
+| `FORMPLY_TRUSTED_PROXIES` | private networks | who may connect in `proxy` mode; the proxy must set `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy and Traefik do so by default) |
 | `FORMPLY_WEB` | `lan` | web interface: `lan` (home and allowed networks), `on` (everywhere) or `off` |
 | `FORMPLY_MAX_BLOB_MB` | `1024` | largest file in MiB |
 | `FORMPLY_KEEP_REVISIONS` | `10` | versions kept per design (channel `design`) |
@@ -227,6 +229,12 @@ docker compose pull && docker compose up -d
 
 - The web interface and account management are reachable from private networks only by
   default; the first-run setup only ever from the home network
+- This relies on the server seeing the sender's real address. Some Docker setups pass on the
+  address of the Docker network instead (Docker Desktop, rootless Docker, IPv6 through the
+  port forwarding); every access would then look like one from the home network. If the
+  server can be reached from the internet, check in the log (`docker logs formply3d-sync`)
+  that `client=` shows your real address. If it does not: use `network_mode: host` or set
+  `FORMPLY_WEB: "off"`
 - Passwords are stored with PBKDF2-SHA256 (600,000 rounds). After too many failed attempts
   the server blocks the address for 15 minutes
 - Every account change is logged with the admin's name and address (`docker logs formply3d-sync`)
@@ -237,19 +245,20 @@ Please do not report security issues as public issues; contact the author direct
 ## Build (GitHub Actions)
 
 `.github/workflows/release.yml` checks the code (`go vet`, `go test`) and builds the image for
-amd64 and arm64. It runs on every push to `main` that changes the server (not for README
-edits), on a version tag `v1.2.3`, and manually via "Run workflow".
+amd64 and arm64. A push to `main` that changes the server (not README edits) only runs the
+checks. The image is built and published for a version tag `v1.2.3` and manually via "Run
+workflow", so no automatic update gets an untested state.
 
 The image is named after the repository (`ghcr.io/retropeter/formply3d-sync`) and gets the
-tags `latest`, the version from the file `VERSION` (for example `1.0.0`) and `1.0`. For a new
-version, bump `VERSION` and push.
+tags `latest`, the version from the tag (by hand: from the file `VERSION`, for example `1.0.0`)
+and `1.0`. For a new version, bump `VERSION`, push and set the tag.
 
 ## Build it yourself
 
 ```bash
 git clone https://github.com/RetroPeter/FormPly3D-Sync.git && cd FormPly3D-Sync
 docker compose build          # with "build: ." in docker-compose.yml
-# or without Docker (Go 1.24):
+# or without Docker (Go 1.27):
 go test -race ./...
 FORMPLY_DATA=./data FORMPLY_MODE=lan go run ./cmd/formply-sync serve
 ```
@@ -294,7 +303,7 @@ to support the project, I am happy about a coffee.
 
 ## License
 
-© 2026 Peter Schäfer (Peter Klecks) · [www.FormPly3D.de](https://www.FormPly3D.de) · [www.PeterKlecks.de](https://www.PeterKlecks.de)
+© 2026 Peter Schäfer (RetroPeter) · [www.FormPly3D.de](https://www.FormPly3D.de) · [www.RetroPeter.de](https://www.RetroPeter.de)
 
 FormPly3D Sync is free software under the
 [GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later).
@@ -304,6 +313,6 @@ excluded (AGPL-3.0, section 7 c and e): anyone who passes FormPly3D Sync on must
 of their own and must not present their version as the original. Official versions are
 published only by the author. Details are in [`NOTICE.md`](NOTICE.md).
 
-The web interface uses the device's system fonts. The server has no dependencies besides the
-Go standard library (BSD-3-Clause); its license and a note on the packages of the Docker base
-image are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+The web interface ships the apps' font (Ubuntu Light, Ubuntu Font Licence). The server has no
+dependencies besides the Go standard library (BSD-3-Clause); its license, the font's and a note
+on the packages of the Docker base image are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).

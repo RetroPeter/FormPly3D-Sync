@@ -433,6 +433,7 @@ func healthcheck() {
 	req, _ := http.NewRequest("GET", scheme+"://127.0.0.1:"+port+"/api/v1/health", nil)
 	if mode == netguard.ModeProxy {
 		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
 	}
 	resp, err := c.Do(req)
 	if err != nil || resp.StatusCode != 200 {

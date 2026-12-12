@@ -1,12 +1,16 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -670,5 +674,47 @@ func TestRotateFingerprint(t *testing.T) {
 	}
 	if _, r := call(t, ts2, "GET", "info", "", nil); r["tls_rotatable"] != false {
 		t.Fatalf("rotatable without RotateTLS: %v", r)
+	}
+}
+
+// A body sent byte by byte must not hold a connection open: after the body timeout the server
+// answers (or closes) instead of waiting for the rest.
+func TestSlowBodyTimesOut(t *testing.T) {
+	st, err := store.Open(t.TempDir(), store.Options{PasswordIterations: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New(st, server.Config{Guard: &netguard.Guard{Mode: netguard.ModeHTTPS}, BodyTimeout: 200 * time.Millisecond,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	ts := httptest.NewServer(h)
+	t.Cleanup(func() { h.Shutdown(); ts.Close() })
+	c, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprint(c, "POST /api/v1/auth/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"username\":")
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("the server kept waiting for the rest of the body: %v", err)
+	}
+	if err == nil && !strings.Contains(line, "400") {
+		t.Fatalf("answer to a body that never came: %q", line)
+	}
+}
+
+// The status page serves its files, not a listing of its folders.
+func TestWebUIHasNoListing(t *testing.T) {
+	ts := newWebEnv(t, "lan", false)
+	for path, want := range map[string]int{"/ui/": 200, "/ui/app.js": 200, "/ui/fonts/": 404, "/ui/fonts/UFL.txt": 200} {
+		res, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s: %d, want %d", path, res.StatusCode, want)
+		}
 	}
 }

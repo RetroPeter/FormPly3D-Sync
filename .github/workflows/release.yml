@@ -1,6 +1,7 @@
-# Prüft und veröffentlicht das Docker-Image unter ghcr.io/<besitzer>/<repo-name>, für dieses
-# Repo also ghcr.io/retropeter/formply3d-sync.
-# Läuft, wenn sich auf main der Server ändert, für eine Version (Tag v1.2.3) oder von Hand.
+# Checks the code and publishes the Docker image under ghcr.io/<owner>/<repo-name>, for this
+# repo ghcr.io/retropeter/formply3d-sync.
+# A push to main that changes the server only runs the checks. The image is published for a
+# version (tag v1.2.3) or by hand, so nobody's automatic update gets an untested state.
 name: Release
 
 on:
@@ -13,7 +14,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
@@ -28,7 +28,12 @@ jobs:
 
   image:
     needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # only this job publishes the image
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -38,7 +43,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Der Image-Name folgt dem Repo-Namen (klein geschrieben, wie ghcr.io es verlangt)
+      # the image name follows the repo name (lower case, as ghcr.io requires)
       - id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       # the version: from the tag (v1.2.3), otherwise from the file VERSION
@@ -58,7 +63,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          # PC und NAS (amd64) wie Raspberry Pi (arm64)
+          # PC and NAS (amd64) as well as Raspberry Pi (arm64)
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

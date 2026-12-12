@@ -1,5 +1,28 @@
 # Änderungen
 
+## 1.0.7
+
+- Weboberfläche wie die Apps: dieselbe Schrift (Ubuntu Light), Knöpfe hellgrau ohne Rahmen mit Ecken wie in den Apps, Auswahlknöpfe als einzelne Pillen, kurze Nachfragen komplett mittig, alle Knöpfe einer Reihe gleich breit.
+- Weboberfläche auch auf Englisch: Sie richtet sich nach der Sprache des Browsers.
+- Weboberfläche: Graue Trennstriche gliedern die Übersicht (FormPly3D, Vault, Verbinden, Geräte), dazu Striche im Info-Fenster um den Kaffee-Kasten und über den Knöpfen in den Bestätigungsfenstern; die Knöpfe stehen dort jetzt mittig, wie in FormPly3D und im Vault.
+- Papierkorb auch für Designs: Gelöschte Designs bleiben 60 Tage auf dem Server. In der Weboberfläche erscheint dann die Karte „Gelöschte Designs“, dort holt jedes Konto seine Designs zurück („Wiederherstellen“); beim nächsten Abgleich kommen sie wieder auf die Geräte. „Papierkorb leeren“ entfernt sie sofort endgültig.
+- Die Sperre nach zu vielen Fehlversuchen beim Anmelden greift auch dann, wenn viele Versuche gleichzeitig ankommen.
+- Ein Konto ohne Namen lässt sich nicht mehr anlegen.
+- Bricht der Server beim Schreiben ab (Stromausfall, Absturz), gehen beim nächsten Start keine später gespeicherten Änderungen mehr verloren.
+- `proxy`-Modus: Anfragen ohne `X-Forwarded-For` werden abgewiesen, damit die Sperre nach Fehlversuchen und die Heimnetz-Prüfung immer die echte Adresse sehen. Caddy und Traefik setzen den Wert von selbst.
+- Rust-Client: Ist der Server nicht erreichbar, versucht es die App von selbst wieder, erst nach 5 Sekunden, dann in wachsenden Abständen bis zu 5 Minuten; „Jetzt abgleichen“ versucht es sofort. Die erste Anmeldung an einem falschen oder ausgeschalteten Server meldet den Fehler weiterhin gleich.
+- Rust-Client: Ein abgebrochener Download oder eine volle Festplatte überspringt eine Datei nicht mehr dauerhaft; sie kommt beim nächsten Abgleich.
+- `proxy`-Modus: Hängt der Proxy die Adresse des Absenders als eigene Kopfzeile an, zählt jetzt diese und nicht mehr eine Zeile, die der Absender selbst mitgeschickt hat. Sonst ließen sich Heimnetz-Prüfung und Anmeldesperre von außen umgehen.
+- Eine Anfrage muss ihren Inhalt innerhalb von 30 Sekunden schicken; langsam tröpfelnde Verbindungen können den Server nicht mehr blockieren. Up- und Downloads angemeldeter Geräte sind davon ausgenommen.
+- Die Sperre nach Fehlversuchen gilt beim Ändern des Passworts genauso wie beim Anmelden und zählt bei IPv6 pro Anschluss (/64) statt pro Adresse.
+- Das Docker-Image wird nur noch für ein Versions-Tag (`v1.2.3`) oder von Hand veröffentlicht, nicht mehr bei jedem Push.
+- Weboberfläche: Knöpfe brechen nicht mehr um; Unterordner der Seite zeigen keine Dateiliste mehr.
+- README und Compose-Datei: Hinweis für Docker-Umgebungen, die dem Server nicht die echte Adresse des Absenders durchreichen.
+- Kommentare im Code und in den Compose-Dateien durchgehend auf Englisch.
+- Gebaut mit Go 1.27.
+- GitHub-Abläufe laufen nur noch mit den Rechten, die sie brauchen.
+- Herausgeber „Peter Schäfer (RetroPeter)“.
+
 ## 1.0.6
 
 - Rust-Client, Funktion `app`: Unter Android liegen Konto und Schlüssel in Dateien im privaten Ordner der App (dort gibt es keinen Schlüsselbund); FormPly3D für Android nutzt Sync damit voll.

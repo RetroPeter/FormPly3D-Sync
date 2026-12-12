@@ -126,6 +126,10 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad_request", "invalid JSON body")
 		return
 	}
+	if req.Username == "" {
+		writeErr(w, 400, "bad_name", "a name is needed")
+		return
+	}
 	if !checkNew(w, req.Username, req.Password) {
 		return
 	}
@@ -141,10 +145,11 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 // ---------- own account ----------
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
-	if s.refuseBlocked(w, ip) {
+	release, ok := s.passwordSlot(w, r)
+	if !ok {
 		return
 	}
+	defer release()
 	var req struct {
 		Current string `json:"current_password"`
 		New     string `json:"new_password"`
@@ -159,7 +164,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	d := deviceOf(r)
 	err := s.st.ChangePassword(d.UserID, d.ID, req.Current, req.New)
 	if errors.Is(err, store.ErrBadLogin) {
-		s.login.fail(ip)
+		s.login.fail(s.limitKey(r))
 		writeErr(w, http.StatusForbidden, "bad_password", "the current password is wrong")
 		return
 	}
@@ -169,7 +174,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.kickUser(d.UserID, d.ID)
 	u, _ := s.st.User(d.UserID)
-	s.cfg.Logger.Info("password changed", "user", u.Name, "client", ip)
+	s.cfg.Logger.Info("password changed", "user", u.Name, "client", s.clientIP(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 

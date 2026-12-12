@@ -1,6 +1,6 @@
-# Variante C: öffentlich per HTTPS mit echtem Zertifikat (Let's Encrypt) über Caddy.
-# Voraussetzung: eine Domain (z. B. sync.example.de), die auf deinen Server zeigt,
-# und offene Ports 80/443. Caddy holt und erneuert das Zertifikat automatisch.
+# Variant C: public over HTTPS with a real certificate (Let's Encrypt) through Caddy.
+# Needs: a domain (e.g. sync.example.de) that points to your server,
+# and open ports 80/443. Caddy fetches and renews the certificate by itself.
 services:
   caddy:
     image: caddy:2
@@ -16,13 +16,13 @@ services:
 
   formply3d-sync:
     image: ghcr.io/retropeter/formply3d-sync:latest
-    # selbst gebaut statt fertig gezogen: die Zeile darunter einschalten
+    # built by yourself instead of pulled: switch on the line below
     # build: ..
     restart: unless-stopped
     environment:
       FORMPLY_MODE: proxy
       FORMPLY_LISTEN: ":9090"
-      # Nur der Caddy-Container darf direkt verbinden (Docker-Netz unten)
+      # only the Caddy container may connect directly (Docker network below)
       FORMPLY_TRUSTED_PROXIES: "172.30.77.0/24"
     volumes:
       - formply-data:/data
@@ -30,7 +30,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks: [formply]
-    # bewusst keine "ports:": der Sync-Server ist nur über Caddy erreichbar
+    # no "ports:" on purpose: the sync server is reachable only through Caddy
 
 networks:
   formply:

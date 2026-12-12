@@ -1,3 +1,7 @@
+/* the apps' own font (Ubuntu Light, Ubuntu Font Licence: fonts/UFL.txt), so the page reads like them;
+   one face for every weight, as in the apps, which show no bold either */
+@font-face { font-family: "Ubuntu"; src: url("fonts/ubuntu-light.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
 :root {
   --accent: #d6304f;
   --text: #1f2329;
@@ -6,7 +10,7 @@
   --panel: #ffffff;
   --bg: #f4f6f9;
   --ok: #1f8a55;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Ubuntu", system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--text);
   background: var(--bg);
 }
@@ -63,14 +67,20 @@ input {
 }
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .hidden-user { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* as in the apps: plain buttons filled light grey without a frame, the main one in the accent */
 button {
-  font: inherit; font-size: 14px; border-radius: 16px; padding: 7px 16px; cursor: pointer;
-  border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  font: inherit; font-size: 14px; border-radius: 14px; padding: 7px 16px; cursor: pointer;
+  border: 1px solid transparent; background: #f4f5f7; color: var(--text);
+  white-space: nowrap;
 }
+/* :where keeps it weaker than the rules for tabs, icon buttons and links */
+button:where(:hover:not(:disabled)) { background: var(--line); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.main { background: var(--accent); border-color: var(--accent); color: #fff; width: 100%; margin-top: 8px; }
 button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.danger { color: var(--accent); border-color: var(--accent); }
+button.main:hover:not(:disabled), button.accent:hover:not(:disabled), button.danger-fill:hover:not(:disabled) { background: #c02944; }
+button.danger { color: var(--accent); border-color: var(--accent); background: var(--panel); }
+button.danger:where(:hover:not(:disabled)) { background: #fde9ec; }
 button.danger-fill { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.quiet { background: transparent; }
 button.link { border: none; background: none; color: var(--accent); padding: 0 0 0 8px; font-size: 13px; }
@@ -79,7 +89,8 @@ button.link { border: none; background: none; color: var(--accent); padding: 0 0
 .grid.three { grid-template-columns: repeat(3, 1fr); margin-bottom: 16px; }
 .brandrow { display: flex; justify-content: center; margin: 8px 0 14px; }
 .brandrow img { height: 52px; }
-.grid.three + .brandrow { margin-top: 12px; }
+/* a grey line between the parts of the overview, as in the apps */
+.sep { border: none; border-top: 1px solid #d3d8de; margin: 4px 0 20px; }
 #v-hint { margin: -6px 0 16px; }
 .stat .label { color: var(--dim); font-size: 13px; }
 .stat .value { font-size: 28px; margin: 4px 0; }
@@ -96,7 +107,12 @@ dialog {
   color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 dialog::backdrop { background: rgba(40, 30, 35, 0.35); }
-dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+dialog .actions { display: flex; justify-content: center; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+/* the buttons all as wide as the widest, as in the apps */
+dialog .actions .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+dialog .actions .row button { min-width: 96px; }
+/* a short question without fields: everything in the middle */
+dialog.short h2, dialog.short #dlgbody { text-align: center; }
 @media (max-width: 640px) {
   header { flex-wrap: wrap; gap: 8px 16px; }
   nav { order: 3; flex-basis: 100%; position: static; transform: none; justify-content: center; }
@@ -109,10 +125,9 @@ tr.sub td { padding: 0 4px 10px; background: var(--bg); text-align: left; }
 .devlist { display: grid; gap: 2px; padding-top: 8px; }
 .devrow { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; align-items: center; gap: 12px; padding: 6px 10px; background: var(--panel); border-radius: 9px; font-size: 13px; }
 .devrow button { padding: 4px 12px; font-size: 13px; }
-.seg { display: inline-flex; margin-left: 4px; }
-.seg button { margin-left: 0; border-radius: 0; }
-.seg button:first-child { border-radius: 16px 0 0 16px; }
-.seg button:last-child { border-radius: 0 16px 16px 0; border-left: none; }
+/* a choice as the apps' pills: separate, round, the chosen one in the accent */
+.seg { display: inline-flex; gap: 8px; margin-left: 4px; }
+.seg button { margin-left: 0; border-radius: 18px; border-color: var(--line); }
 .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
 
 /* info button and "Über FormPly3D Sync" (as in FormPly3D) */
@@ -121,7 +136,7 @@ tr.sub td { padding: 0 4px 10px; background: var(--bg); text-align: left; }
 .iconbtn.on { background: #fde9ec; color: var(--accent); }
 .right > .iconbtn { width: 44px; height: 44px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
 .right > .iconbtn:hover { background: #f4f5f7; }
-dialog.about { width: min(600px, 94vw); max-height: 92vh; padding: 0; border: 1px solid #e2e5ea; border-radius: 12px; color: #1f2329; overflow: auto; }
+dialog.about { width: min(600px, 94vw); max-height: 92vh; padding: 0; border: 1px solid #e2e5ea; border-radius: 14px; color: #1f2329; overflow: auto; }
 .about-bar { height: 40px; background: #f4f5f7; border-bottom: 1px solid #e2e5ea; display: flex; align-items: center; justify-content: center; position: sticky; top: 0; font-size: 15px; }
 .about-x { position: absolute; right: 10px; top: 5px; width: 30px; height: 30px; padding: 0; border: none; border-radius: 8px; background: transparent; color: #5f6670; font-size: 20px; line-height: 1; cursor: pointer; }
 .about-x:hover { background: #e9ebef; color: var(--accent); }
