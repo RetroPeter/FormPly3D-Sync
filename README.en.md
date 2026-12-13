@@ -20,7 +20,7 @@ server or a Raspberry Pi.
 > ciphertext only: neither it nor an admin can read it.
 
 <p align="center">
-  <img src="docs/img/screenshot.png" alt="The FormPly3D Sync status page with designs, Vault files and the details to connect" width="900">
+  <img src="docs/img/screenshot.png" alt="The FormPly3D Sync overview with designs, deleted designs and Vault files" width="900">
 </p>
 
 ## Channels

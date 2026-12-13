@@ -20,7 +20,7 @@ einem NAS, einem Heimserver oder einem Raspberry Pi.
 > Der Server speichert nur Chiffrat: Weder er noch ein Admin kann es lesen.
 
 <p align="center">
-  <img src="docs/img/screenshot.png" alt="Die Statusseite von FormPly3D Sync mit Designs, Vault-Dateien und den Angaben zum Verbinden" width="900">
+  <img src="docs/img/screenshot.png" alt="Die Übersicht von FormPly3D Sync mit Designs, gelöschten Designs und Vault-Dateien" width="900">
 </p>
 
 ## Kanäle
