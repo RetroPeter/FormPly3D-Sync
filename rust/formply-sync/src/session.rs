@@ -169,11 +169,15 @@ impl Account {
     /// Signs this device out and forgets its secrets here. The server is told on a thread of
     /// its own: it may not answer, and the window must not wait for it.
     pub fn sign_out(&mut self, app: App) {
-        if let Some(token) = self.token.take()
-            && let Ok(mut c) = Client::new(&self.server, opt(&self.pin))
-        {
-            c.token = Some(token);
-            let _ = std::thread::Builder::new().name("sync-logout".into()).spawn(move || drop(c.logout()));
+        if let Some(token) = self.token.take() {
+            // the scheme of a bare address is found over the network as well
+            let (server, pin) = (self.server.clone(), opt(&self.pin).map(str::to_string));
+            let _ = std::thread::Builder::new().name("sync-logout".into()).spawn(move || {
+                if let Ok(mut c) = Client::new(&with_scheme(&server), pin.as_deref()) {
+                    c.token = Some(token);
+                    drop(c.logout());
+                }
+            });
         }
         self.forget_passphrase();
         secrets::forget(&self.token_key(app));
@@ -396,6 +400,17 @@ impl Drop for Worker {
     }
 }
 
+/// The address as typed, or for a bare address ("192.168.178.30:9090") the one that answers:
+/// https where the server speaks TLS, even with a certificate not trusted yet, otherwise http.
+fn with_scheme(server: &str) -> String {
+    let s = server.trim();
+    if s.contains("://") {
+        return s.to_string();
+    }
+    let https = format!("https://{s}");
+    if server_pin(&https).is_ok() { https } else { format!("http://{s}") }
+}
+
 fn opt(s: &str) -> Option<&str> {
     let t = s.trim();
     (!t.is_empty()).then_some(t)
@@ -559,14 +574,15 @@ impl Run {
     fn connect(&self) -> Result<(Client, Keys), Failed> {
         let (app, account) = (self.job.app, &self.job.account);
         self.set(Phase::Connecting, &Note::Connecting);
-        let mut client = Client::new(&account.server, opt(&account.pin)).map_err(|e| Failed::Refused(e.to_string()))?;
+        let server = with_scheme(&account.server);
+        let mut client = Client::new(&server, opt(&account.pin)).map_err(|e| Failed::Refused(e.to_string()))?;
         client.channel = app.channel.into();
         client.app = app.name.into();
         let info = match client.info() {
             Ok(info) => info,
             // a certificate this device does not trust yet: show its fingerprint to compare
             Err(ApiError::Http(HttpError::Tls(_))) => {
-                if let Ok(pin) = server_pin(&account.server)
+                if let Ok(pin) = server_pin(&server)
                     && Some(pin.as_str()) != opt(&account.pin).map(str::to_lowercase).as_deref()
                 {
                     self.update(|s| s.offer = Some(PinOffer { pin, changed: opt(&account.pin).is_some() }));
@@ -650,6 +666,16 @@ mod tests {
         assert!(run.connect_for_sync(&rx).is_none());
         let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
         assert!(s.message.contains("neuer Versuch in 5 s"), "{}", s.message);
+    }
+
+    #[test]
+    fn a_bare_address_finds_its_scheme() {
+        assert_eq!(with_scheme(" https://nas.local:9090 "), "https://nas.local:9090");
+        assert_eq!(with_scheme("http://nas.local"), "http://nas.local");
+        // a server without TLS answers the handshake with plain HTTP: http it is
+        let (url, _) = crate::client::fake::serve(vec![(400, String::new())]);
+        let bare = url.trim_start_matches("http://");
+        assert_eq!(with_scheme(bare), url);
     }
 
     #[test]
