@@ -635,6 +635,7 @@ const ABOUT = {
     suite: "FormPly3D, FormPly3D Sync und FormPly3D Vault",
     coffee: "Wenn du das Projekt unterstützen willst, freue ich mich über einen Kaffee. FormPly3D Sync bleibt kostenlos und frei.",
     licence: "Freie Software unter der GNU Affero General Public License, Version 3 oder später.",
+    legal: [["Impressum von FormPly3D", "https://www.FormPly3D.de/impressum.html"], ["Datenschutz von FormPly3D", "https://www.FormPly3D.de/datenschutz.html"]],
     links: ["Quellcode", "Fehler melden", "Lizenzen"],
     head: "Zweckbestimmung und Nutzungshinweise",
     issues: "GitHub Issues",
@@ -654,6 +655,7 @@ const ABOUT = {
     suite: "FormPly3D, FormPly3D Sync and FormPly3D Vault",
     coffee: "If you want to support the project, I'd be glad of a coffee. FormPly3D Sync stays free of charge and free software.",
     licence: "Free software under the GNU Affero General Public License, version 3 or later.",
+    legal: [["Legal notice of FormPly3D", "https://www.FormPly3D.de/en/impressum.html"], ["Privacy policy of FormPly3D", "https://www.FormPly3D.de/en/datenschutz.html"]],
     links: ["Source code", "Report a problem", "Licenses"],
     head: "Intended use and notes",
     issues: "GitHub Issues",
@@ -679,6 +681,7 @@ function fillAbout() {
   $("ab-coffee").textContent = a.coffee;
   $("ab-licence").textContent = a.licence;
   [$("ab-src").textContent, $("ab-bug").textContent, $("ab-lic").textContent] = a.links;
+  [[$("ab-imprint").textContent, $("ab-imprint").href], [$("ab-privacy").textContent, $("ab-privacy").href]] = a.legal;
   $("ab-head").textContent = a.head;
   const notes = $("ab-notes");
   notes.replaceChildren();

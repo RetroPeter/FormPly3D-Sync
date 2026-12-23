@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.0.8
+
+- Rust-Client: Als Server-Adresse reicht die Adresse ohne https:// oder http:// (etwa 192.168.178.30:9090). Spricht der Server verschlüsselt, wird https genommen, auch mit eigenem Zertifikat (dann erscheint wie bisher der Fingerabdruck), sonst http. Die gefundene Adresse geht an die App, damit sie beim nächsten Start nicht neu sucht.
+- Weboberfläche, „Über FormPly3D Sync“: Links zu Impressum und Datenschutz von FormPly3D.
+- README: neues Bild der Weboberfläche.
+- Am Abgleich und an den gespeicherten Daten ändert sich nichts; die Versionsnummer zieht mit FormPly3D und FormPly3D Vault gleich.
+
 ## 1.0.7
 
 - Weboberfläche wie die Apps: dieselbe Schrift (Ubuntu Light), Knöpfe hellgrau ohne Rahmen mit Ecken wie in den Apps, Auswahlknöpfe als einzelne Pillen, kurze Nachfragen komplett mittig, alle Knöpfe einer Reihe gleich breit.

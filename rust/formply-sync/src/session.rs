@@ -143,6 +143,17 @@ impl Account {
         secrets::set(&self.key(), passphrase)
     }
 
+    /// Keeps the full address a bare one was found at (see [`Status::server`]), so the next
+    /// start does not guess again; the kept passphrase moves along.
+    pub fn found_at(&mut self, server: String) {
+        let kept = self.kept_passphrase();
+        self.forget_passphrase();
+        self.server = server;
+        if let Some(p) = kept {
+            self.keep_passphrase(&p);
+        }
+    }
+
     fn forget_passphrase(&self) {
         secrets::forget(&self.key());
     }
@@ -299,6 +310,8 @@ pub struct Status {
     pub log: VecDeque<String>,
     /// The folder changed: the app reads it in again.
     pub changed: bool,
+    /// The address with its scheme, to keep when the account names a bare one.
+    pub server: Option<String>,
     /// A new sign-in token to keep.
     pub token: Option<String>,
     pub offer: Option<PinOffer>,
@@ -605,6 +618,9 @@ impl Run {
                 self.update(|s| s.token = token);
             }
         }
+        if server != account.server.trim() {
+            self.update(|s| s.server = Some(server));
+        }
         self.set(Phase::Connecting, &Note::CheckingPassphrase);
         let keys = unlock(&client, &self.job.passphrase).map_err(|e| Failed::Refused(e.to_string()))?;
         let salt = client.account().ok().map(|a| a.e2e_salt);
@@ -676,6 +692,17 @@ mod tests {
         let (url, _) = crate::client::fake::serve(vec![(400, String::new())]);
         let bare = url.trim_start_matches("http://");
         assert_eq!(with_scheme(bare), url);
+    }
+
+    #[test]
+    fn the_found_address_is_handed_over() {
+        // the handshake that is no TLS, then /info
+        let (url, _) = crate::client::fake::serve(vec![(400, String::new()), (200, "{}".into())]);
+        let (mut run, _rx) = unreachable_run(Some("t"));
+        run.job.account.server = url.trim_start_matches("http://").into();
+        assert!(run.connect().is_err()); // the account does not answer any more
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(s.server.as_deref(), Some(url.as_str()));
     }
 
     #[test]

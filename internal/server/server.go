@@ -21,7 +21,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "1.0.7"
+var Version = "1.0.8"
 
 // Config configures the HTTP layer.
 type Config struct {
