@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RetroPeter/FormPly3D-Sync/internal/netguard"
 	"github.com/RetroPeter/FormPly3D-Sync/internal/tlsutil"
 )
 
@@ -134,6 +135,9 @@ func New(base, pin string) (*Client, error) {
 	u, err := url.Parse(strings.TrimRight(base, "/"))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("invalid server URL %q", base)
+	}
+	if u.Scheme == "http" && !netguard.LocalHost(u.Hostname()) {
+		return nil, fmt.Errorf("http only works in the own network or a VPN, otherwise use https://")
 	}
 	if u.Scheme == "http" && pin != "" {
 		return nil, fmt.Errorf("a pin needs an https:// URL")

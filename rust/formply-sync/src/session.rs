@@ -4,7 +4,7 @@
 
 use crate::client::{ApiError, Client, Usage, info_has_channels};
 use crate::e2ee::Keys;
-use crate::http::{HttpError, server_pin};
+use crate::http::{Endpoint, HttpError, server_pin};
 use crate::syncer::{LOG_DOWN, LOG_UP, Report, Scope, SyncError, Syncer, unlock};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -414,14 +414,16 @@ impl Drop for Worker {
 }
 
 /// The address as typed, or for a bare address ("192.168.178.30:9090") the one that answers:
-/// https where the server speaks TLS, even with a certificate not trusted yet, otherwise http.
+/// https where the server speaks TLS, even with a certificate not trusted yet, otherwise http,
+/// which only the own network gets.
 fn with_scheme(server: &str) -> String {
     let s = server.trim();
     if s.contains("://") {
         return s.to_string();
     }
     let https = format!("https://{s}");
-    if server_pin(&https).is_ok() { https } else { format!("http://{s}") }
+    let http = format!("http://{s}");
+    if server_pin(&https).is_err() && Endpoint::new(&http, None).is_ok() { http } else { https }
 }
 
 fn opt(s: &str) -> Option<&str> {
@@ -688,6 +690,8 @@ mod tests {
     fn a_bare_address_finds_its_scheme() {
         assert_eq!(with_scheme(" https://nas.local:9090 "), "https://nas.local:9090");
         assert_eq!(with_scheme("http://nas.local"), "http://nas.local");
+        // an address outside the own network never falls back to http
+        assert_eq!(with_scheme("0.0.0.1:9"), "https://0.0.0.1:9");
         // a server without TLS answers the handshake with plain HTTP: http it is
         let (url, _) = crate::client::fake::serve(vec![(400, String::new())]);
         let bare = url.trim_start_matches("http://");

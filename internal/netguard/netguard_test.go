@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestLocalHost(t *testing.T) {
+	for host, want := range map[string]bool{
+		"192.168.178.30": true, "100.64.0.1": true, "::1": true, "fd00::1": true, "nas": true, "NAS.local.": true, "nas.home.arpa": true,
+		"8.8.8.8": false, "100.128.0.1": false, "2001:db8::1": false, "example.org": false, "nas.fritz.box": false, "134744072": false, "127.1": false, "": false,
+	} {
+		if got := LocalHost(host); got != want {
+			t.Errorf("LocalHost(%q) = %v", host, got)
+		}
+	}
+}
+
 func TestLAN(t *testing.T) {
 	g := &Guard{Mode: ModeLAN, Allowed: PrivateNets}
 	for addr, ok := range map[string]bool{

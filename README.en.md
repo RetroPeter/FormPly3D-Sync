@@ -113,7 +113,9 @@ sign-in only lasts for the tab. The interface speaks German or English, by the b
 
 In FormPly3D and in FormPly3D Vault, tap the cloud icon at the top right and enter:
 
-- **Server:** `https://<address>:9090`
+- **Server:** `<address>:9090`, for example `192.168.178.30:9090`. The app tries https
+  first. It takes unencrypted http only in your own network and VPN (private IPs, device
+  names, `.local`, `.lan`, `.home.arpa`, `.internal`); everywhere else https is required
 - **User**, **password** and a **device name**
 - **Sync passphrase:** the first device of an account sets it (at least 12 characters); all
   other devices need the same one, in both apps

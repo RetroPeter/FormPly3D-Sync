@@ -193,12 +193,12 @@ func login(ctx context.Context, args []string) {
 	if *server == "" || *user == "" {
 		die("login: --server und --user sind nötig")
 	}
-	if strings.HasPrefix(*server, "http://") {
-		fmt.Fprintln(os.Stderr, "Hinweis: unverschlüsselte Verbindung (nur LAN-Modus). Inhalte bleiben Ende-zu-Ende-verschlüsselt, das Konto-Passwort nicht.")
-	}
 	cl, err := client.New(*server, *pin)
 	if err != nil {
 		die("%v", err)
+	}
+	if strings.HasPrefix(*server, "http://") {
+		fmt.Fprintln(os.Stderr, "Hinweis: unverschlüsselte Verbindung (nur LAN-Modus). Inhalte bleiben Ende-zu-Ende-verschlüsselt, das Konto-Passwort nicht.")
 	}
 	cl.Channel, cl.App = *channel, "formply-sync-cli"
 	pw := secret("FORMPLY_PASSWORD", "Passwort: ")

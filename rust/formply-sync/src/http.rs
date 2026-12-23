@@ -8,7 +8,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -125,6 +125,9 @@ impl ServerCertVerifier for Probe {
     }
 }
 
+/// How long [`server_pin`] waits for a server that does not answer.
+const PROBE_WAIT: Duration = Duration::from_secs(4);
+
 /// The pin (`sha256:…`) of the certificate a server at `url` (https) presents, to show the
 /// user before trusting it.
 pub fn server_pin(url: &str) -> Result<String> {
@@ -141,7 +144,7 @@ pub fn server_pin(url: &str) -> Result<String> {
         .with_custom_certificate_verifier(probe.clone())
         .with_no_client_auth();
     ep.tls = Some(Arc::new(config));
-    let mut stream = ep.connect()?;
+    let mut stream = ep.connect_within(PROBE_WAIT, PROBE_WAIT)?;
     let _ = stream.write_all(b""); // drives the handshake, which the probe ends
     let _ = stream.flush();
     let mut byte = [0u8; 1];
@@ -161,7 +164,8 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// `url` like `https://nas.local:9090` (or `http://…` for LAN mode); `pin` like `sha256:…`.
+    /// `url` like `https://nas.local:9090` (or `http://…` for LAN mode, see [`is_local`]);
+    /// `pin` like `sha256:…`.
     pub fn new(url: &str, pin: Option<&str>) -> Result<Endpoint> {
         let url = url.trim().trim_end_matches('/');
         let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
@@ -176,6 +180,9 @@ impl Endpoint {
             None => (rest, String::new()),
         };
         let (host, port) = split_host_port(hostport, if https { 443 } else { 80 })?;
+        if !https && !is_local(&host) {
+            return Err(HttpError::Url("http geht nur im eigenen Netz oder im VPN, sonst bitte https://".into()));
+        }
         let pin = pin.map(str::trim).filter(|p| !p.is_empty()).map(str::to_lowercase);
         if let Some(p) = &pin
             && (!p.starts_with("sha256:") || p.len() != 7 + 64 || !p[7..].chars().all(|c| c.is_ascii_hexdigit()))
@@ -207,11 +214,16 @@ impl Endpoint {
     }
 
     fn connect(&self) -> Result<Box<dyn ReadWrite>> {
+        self.connect_within(Duration::from_secs(10), Duration::from_secs(120))
+    }
+
+    /// `connect` for each address of the host, `answer` for each read and write afterwards.
+    fn connect_within(&self, connect: Duration, answer: Duration) -> Result<Box<dyn ReadWrite>> {
         // every address in turn: a name with IPv6 and IPv4 may answer on only one of them
         let mut last = None;
         let mut tcp = None;
         for addr in (self.host.as_str(), self.port).to_socket_addrs().map_err(|e| HttpError::Connect(format!("{}: {e}", self.host)))? {
-            match TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
+            match TcpStream::connect_timeout(&addr, connect) {
                 Ok(t) => {
                     tcp = Some(t);
                     break;
@@ -220,8 +232,8 @@ impl Endpoint {
             }
         }
         let tcp = tcp.ok_or_else(|| HttpError::Connect(format!("{}:{}: {}", self.host, self.port, last.map_or_else(|| "keine Adresse".to_string(), |e| e.to_string()))))?;
-        tcp.set_read_timeout(Some(Duration::from_secs(120)))?;
-        tcp.set_write_timeout(Some(Duration::from_secs(120)))?;
+        tcp.set_read_timeout(Some(answer))?;
+        tcp.set_write_timeout(Some(answer))?;
         tcp.set_nodelay(true)?;
         match &self.tls {
             None => Ok(Box::new(tcp)),
@@ -266,6 +278,29 @@ impl Endpoint {
         let default = if self.is_https() { 443 } else { 80 };
         if self.port == default { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
     }
+}
+
+/// The host is in the own network or a VPN: the only place for http, as account name and
+/// password cross the network readable. By the address or the name alone, never by asking DNS.
+pub(crate) fn is_local(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    match host.parse() {
+        Ok(IpAddr::V4(a)) => local_v4(a),
+        Ok(IpAddr::V6(a)) => match a.to_ipv4_mapped() {
+            Some(a) => local_v4(a),
+            None => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+        },
+        // not ".fritz.box": ".box" is a real internet domain. A name of digits only is an
+        // address in disguise (134744072 is 8.8.8.8).
+        Err(_) if !host.contains('.') => host.starts_with(|c: char| c.is_ascii_alphabetic()),
+        Err(_) => [".local", ".lan", ".home.arpa", ".internal"].iter().any(|s| host.ends_with(s)),
+    }
+}
+
+fn local_v4(a: Ipv4Addr) -> bool {
+    let [x, y, ..] = a.octets();
+    // 100.64.0.0/10: VPNs such as Tailscale
+    a.is_private() || a.is_loopback() || a.is_link_local() || (x == 100 && (64..128).contains(&y))
 }
 
 fn split_host_port(s: &str, default: u16) -> Result<(String, u16)> {
@@ -400,6 +435,18 @@ impl<R: BufRead> Read for Chunked<R> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn http_only_in_the_own_network() {
+        let http = |host: &str| Endpoint::new(&format!("http://{host}"), None).is_ok();
+        for ok in ["192.168.178.30:9090", "10.0.0.2", "172.16.0.1", "127.0.0.1:1", "100.64.0.1", "100.127.9.9", "[::1]:9090", "[fd00::1]", "[fe80::1]", "nas", "NAS:9090", "nas.local", "nas.lan", "nas.home.arpa", "nas.internal."] {
+            assert!(http(ok), "{ok}");
+        }
+        for bad in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "100.63.0.1", "[2001:db8::1]", "[::ffff:8.8.8.8]", "example.org:9090", "nas.fritz.box", "nas.local.example.org", "134744072", "0x08080808", "127.1"] {
+            assert!(!http(bad), "{bad}");
+            assert!(Endpoint::new(&format!("https://{bad}"), None).is_ok(), "{bad}");
+        }
+    }
 
     #[test]
     fn lines_are_bounded() {

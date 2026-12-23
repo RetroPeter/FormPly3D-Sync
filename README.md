@@ -117,7 +117,9 @@ Die Anmeldung im Browser gilt nur für den Tab.
 In FormPly3D und in FormPly3D Vault oben rechts auf das Wolken-Symbol tippen
 und eintragen:
 
-- **Server:** `https://<adresse>:9090`
+- **Server:** `<adresse>:9090`, zum Beispiel `192.168.178.30:9090`. Die App probiert zuerst
+  https. Unverschlüsseltes http nimmt sie nur im eigenen Netz und im VPN (private IPs,
+  Gerätenamen, `.local`, `.lan`, `.home.arpa`, `.internal`), überall sonst ist https nötig
 - **Benutzer**, **Passwort** und einen **Gerätenamen**
 - **Sync-Passphrase:** Beim ersten Gerät eines Kontos legst du sie fest (mindestens
   12 Zeichen), alle weiteren Geräte brauchen dieselbe, in beiden Apps
