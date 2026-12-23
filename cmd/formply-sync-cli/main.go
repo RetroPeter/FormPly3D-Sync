@@ -99,8 +99,19 @@ func connect(c config) *client.Client {
 	return cl
 }
 
+// identify ends the program unless a FormPly3D Sync server answers.
+func identify(ctx context.Context, cl *client.Client) {
+	switch err := cl.Identify(ctx); {
+	case errors.Is(err, client.ErrNotOurs):
+		die("Dies ist kein FormPly3D Sync Server.")
+	case err != nil:
+		die("%v", err)
+	}
+}
+
 // unlock derives the keys and checks (or on first use sets) the key check.
 func unlock(ctx context.Context, cl *client.Client) *e2ee.Keys {
+	identify(ctx, cl)
 	acc, err := cl.Account(ctx)
 	if err != nil {
 		die("%v", err)
@@ -139,15 +150,17 @@ func main() {
 	case "login":
 		login(ctx, os.Args[2:])
 	case "logout":
-		c := loadConfig()
-		if err := connect(c).Logout(ctx); err != nil {
+		cl := connect(loadConfig())
+		identify(ctx, cl)
+		if err := cl.Logout(ctx); err != nil {
 			die("%v", err)
 		}
 		os.Remove(configPath())
 		fmt.Println("Abgemeldet.")
 	case "info":
-		c := loadConfig()
-		info, err := connect(c).Info(ctx)
+		cl := connect(loadConfig())
+		identify(ctx, cl)
+		info, err := cl.Info(ctx)
 		if err != nil {
 			die("%v", err)
 		}
@@ -201,6 +214,7 @@ func login(ctx context.Context, args []string) {
 		fmt.Fprintln(os.Stderr, "Hinweis: unverschlüsselte Verbindung (nur LAN-Modus). Inhalte bleiben Ende-zu-Ende-verschlüsselt, das Konto-Passwort nicht.")
 	}
 	cl.Channel, cl.App = *channel, "formply-sync-cli"
+	identify(ctx, cl) // before anyone types a password
 	pw := secret("FORMPLY_PASSWORD", "Passwort: ")
 	acc, devID, err := cl.Login(ctx, *user, pw, *device)
 	if err != nil {
@@ -213,6 +227,7 @@ func login(ctx context.Context, args []string) {
 func devices(ctx context.Context) {
 	c := loadConfig()
 	cl := connect(c)
+	identify(ctx, cl)
 	var out struct {
 		Devices []struct {
 			ID, Name string
@@ -285,7 +300,12 @@ func run(ctx context.Context, dir string, watch bool) {
 	}
 	s := &syncer.Syncer{Dir: dir, C: cl, K: k, Log: func(f string, a ...any) { fmt.Printf("  "+f+"\n", a...) }, AllowMassDelete: allowMassDelete}
 	once := func() {
-		rep, err := s.Sync(ctx)
+		// another server may have taken the address since the last run
+		err := cl.Identify(ctx)
+		var rep syncer.Report
+		if err == nil {
+			rep, err = s.Sync(ctx)
+		}
 		if errors.Is(err, syncer.ErrMassDelete) {
 			fmt.Fprintf(os.Stderr, "Abgebrochen: %v. Fehlen die Dateien mit Absicht, mit --delete-many erneut starten.\n", err)
 			return
@@ -303,14 +323,17 @@ func run(ctx context.Context, dir string, watch bool) {
 	trigger := make(chan struct{}, 1)
 	go func() {
 		for ctx.Err() == nil {
-			err := cl.Events(ctx, func(e client.Event) {
-				if e.Type == "change" {
-					select {
-					case trigger <- struct{}{}:
-					default:
+			err := cl.Identify(ctx)
+			if err == nil {
+				err = cl.Events(ctx, func(e client.Event) {
+					if e.Type == "change" {
+						select {
+						case trigger <- struct{}{}:
+						default:
+						}
 					}
-				}
-			})
+				})
+			}
 			if ctx.Err() == nil {
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "Live-Verbindung unterbrochen (%v), neuer Versuch in 5 s\n", err)

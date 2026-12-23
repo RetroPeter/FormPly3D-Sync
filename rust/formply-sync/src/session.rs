@@ -2,7 +2,7 @@
 //! secrets in the system's credential store, and the background worker that signs in, unlocks
 //! and keeps a folder in step. The windows stay in the apps.
 
-use crate::client::{ApiError, Client, Usage, info_has_channels};
+use crate::client::{ApiError, Client, SERVER_NAME, Usage, info_has_channels};
 use crate::e2ee::Keys;
 use crate::http::{Endpoint, HttpError, server_pin};
 use crate::syncer::{LOG_DOWN, LOG_UP, Report, Scope, SyncError, Syncer, unlock};
@@ -231,6 +231,14 @@ pub enum Note {
     CheckingPassphrase,
     /// The server shows a certificate this device does not trust yet (see [`Status::offer`]).
     CheckFingerprint,
+    /// The address is right; nobody is signed in yet.
+    Found { version: String },
+    /// Something else answers at the address.
+    Foreign,
+    /// The same with a kept sign-in: another try follows after `secs` seconds.
+    ForeignRetrying { secs: u64 },
+    /// The same; the kept passphrase unlocked the keys anyway.
+    ForeignOffline,
     /// The server keeps no channels apart, and the app needs it to.
     ServerTooOld,
     Syncing { up: usize, down: usize },
@@ -254,6 +262,12 @@ impl Note {
             Note::Connecting => t("Verbinde …", "Connecting …"),
             Note::CheckingPassphrase => t("Prüfe Sync-Passphrase …", "Checking the sync passphrase …"),
             Note::CheckFingerprint => t("Bitte den Fingerabdruck des Servers prüfen", "Please check the server's fingerprint"),
+            Note::Found { version } if english => format!("Server found: {SERVER_NAME} {version}"),
+            Note::Found { version } => format!("Server gefunden: {SERVER_NAME} {version}"),
+            Note::Foreign if english => format!("This is not a {SERVER_NAME} server."),
+            Note::Foreign => ApiError::NotOurs.to_string(),
+            Note::ForeignRetrying { secs } => format!("{} {}", Note::Foreign.text(english), if english { format!("Trying again in {secs} s") } else { format!("Neuer Versuch in {secs} s") }),
+            Note::ForeignOffline => format!("{} {}", Note::Foreign.text(english), t("Mit der gemerkten Passphrase entsperrt", "Unlocked with the kept passphrase")),
             Note::ServerTooOld => t(
                 "Der Sync-Server ist zu alt für den Vault. Bitte FormPly3D Sync auf Version 1.0 oder neuer aktualisieren.",
                 "The sync server is too old for the Vault. Please update FormPly3D Sync to version 1.0 or later.",
@@ -324,6 +338,10 @@ pub struct Status {
     /// The keys from the checked passphrase, and the account's salt, for the app to keep.
     pub keys: Option<Keys>,
     pub salt: Option<String>,
+    /// A FormPly3D Sync server answers at the address: the window may ask for the account.
+    pub reached: bool,
+    /// Something else answers there: the address may be corrected, also when signed in.
+    pub foreign: bool,
     /// (gone, synced): files are missing and wait for the user (see [`Worker::delete_many`]).
     pub mass_delete: Option<(usize, usize)>,
     up: usize,
@@ -338,6 +356,17 @@ impl Status {
     pub fn set(&mut self, phase: Phase, message: impl Into<String>) {
         self.phase = phase;
         self.message = message.into();
+    }
+
+    /// The address or its fingerprint was edited, or the account signed out: look again first.
+    pub fn address_changed(&mut self) {
+        (self.reached, self.offer) = (false, None);
+    }
+
+    /// The window shows only the address: nobody has checked who answers there, or it was not
+    /// our server. A kept sign-in needs no look, the worker checks before it uses it.
+    pub fn asks_address(&self, signed_in: bool) -> bool {
+        self.foreign || !(self.reached || signed_in)
     }
 
     fn push(&mut self, line: String) {
@@ -379,10 +408,22 @@ pub struct Worker {
 impl Worker {
     /// `english`: whether the app shows English (asked for each message).
     pub fn start(job: Job, status: Arc<Mutex<Status>>, english: fn() -> bool) -> Worker {
+        Self::spawn(job, status, english, Run::work)
+    }
+
+    /// Only looks who answers at the address, before the window asks for name and password:
+    /// see [`Status::reached`], [`Status::foreign`] and [`Status::offer`].
+    pub fn look(app: App, server: &str, pin: &str, status: Arc<Mutex<Status>>, english: fn() -> bool) -> Worker {
+        let account = Account { server: server.into(), pin: pin.into(), ..Account::default() };
+        let job = Job { app, account, password: String::new(), passphrase: String::new(), folder: None, create_folder: false };
+        Self::spawn(job, status, english, |run, _| run.look())
+    }
+
+    fn spawn(job: Job, status: Arc<Mutex<Status>>, english: fn() -> bool, work: fn(Run, &Receiver<Cmd>)) -> Worker {
         let alive = Arc::new(AtomicBool::new(true));
         let (tx, rx) = channel();
         let run = Run { job, status, english, tx: tx.clone(), alive: alive.clone() };
-        let _ = std::thread::Builder::new().name("sync".into()).spawn(move || run.work(&rx));
+        let _ = std::thread::Builder::new().name("sync".into()).spawn(move || work(run, &rx));
         Worker { tx, alive }
     }
 
@@ -435,8 +476,19 @@ fn opt(s: &str) -> Option<&str> {
 enum Failed {
     /// The server could not be reached (offline, NAS asleep).
     Unreachable(String),
+    /// Something else answers at its address (another server on the port, a foreign network).
+    Foreign,
     /// It answered no: wrong password or passphrase, untrusted certificate, too old.
     Refused(String),
+}
+
+impl Failed {
+    fn note(self) -> Note {
+        match self {
+            Failed::Unreachable(e) | Failed::Refused(e) => Note::Error(e),
+            Failed::Foreign => Note::Foreign,
+        }
+    }
 }
 
 struct Run {
@@ -449,13 +501,15 @@ struct Run {
 
 impl Run {
     fn set(&self, phase: Phase, note: &Note) {
-        if let Ok(mut s) = self.status.lock() {
-            s.set(phase, note.text((self.english)()));
-        }
+        self.update(|s| s.set(phase, note.text((self.english)())));
     }
 
+    /// Nothing once the worker was stopped: the status then belongs to the window or the next
+    /// worker, and an answer that comes late must not sign in again or name another server.
     fn update(&self, f: impl FnOnce(&mut Status)) {
-        if let Ok(mut s) = self.status.lock() {
+        if let Ok(mut s) = self.status.lock()
+            && self.alive.load(Ordering::Relaxed)
+        {
             f(&mut s);
         }
     }
@@ -472,8 +526,8 @@ impl Run {
         if self.job.create_folder
             && let Err(e) = std::fs::create_dir_all(&folder)
         {
-            self.alive.store(false, Ordering::Relaxed);
-            return self.set(Phase::Error, &Note::Error(format!("{}: {e}", folder.display())));
+            self.set(Phase::Error, &Note::Error(format!("{}: {e}", folder.display())));
+            return self.alive.store(false, Ordering::Relaxed);
         }
         self.listen(&client);
         let (log_status, english) = (self.status.clone(), self.english);
@@ -501,6 +555,7 @@ impl Run {
         while self.alive.load(Ordering::Relaxed) {
             self.update(|s| (s.up, s.down) = (0, 0));
             self.set(Phase::Syncing, &Note::Syncing { up: 0, down: 0 });
+            syncer.client.check_again();
             match syncer.sync() {
                 Ok(r) => {
                     // asked before taking the lock: the window reads the status every frame
@@ -516,6 +571,7 @@ impl Run {
                     self.update(|s| s.mass_delete = Some((gone, tracked)));
                     self.set(Phase::Error, &Note::MassDelete { gone, tracked });
                 }
+                Err(SyncError::Api(ApiError::NotOurs)) => self.set(Phase::Error, &Note::Foreign),
                 Err(SyncError::FolderMissing(d)) => self.set(Phase::Error, &Note::FolderMissing(d)),
                 Err(e) => self.set(Phase::Error, &Note::Error(e.to_string())),
             }
@@ -544,7 +600,8 @@ impl Run {
     }
 
     /// Signs in for a folder that keeps syncing. An account that signed in before keeps
-    /// trying while the server is not reachable (offline, the NAS still asleep), with a
+    /// trying while the server is not reachable (offline, the NAS still asleep, a network
+    /// where something else has its address), with a
     /// growing pause, instead of giving up until the app restarts; "Sync now" tries at once.
     /// A first sign-in or a refusal (wrong password, untrusted certificate) ends here, so the
     /// form shows again. None when it ended or was stopped.
@@ -553,15 +610,17 @@ impl Run {
         const LONGEST: Duration = Duration::from_secs(300);
         let mut wait = FIRST;
         loop {
-            let error = match self.connect() {
+            let known = self.job.account.token.is_some();
+            let secs = wait.as_secs();
+            match self.connect() {
                 Ok(c) => return Some(c),
-                Err(Failed::Unreachable(e)) if self.job.account.token.is_some() => e,
-                Err(Failed::Unreachable(e) | Failed::Refused(e)) => {
-                    self.set(Phase::Error, &Note::Error(e));
+                Err(Failed::Unreachable(error)) if known => self.set(Phase::Error, &Note::Retrying { error, secs }),
+                Err(Failed::Foreign) if known => self.set(Phase::Error, &Note::ForeignRetrying { secs }),
+                Err(e) => {
+                    self.set(Phase::Error, &e.note());
                     return None;
                 }
-            };
-            self.set(Phase::Error, &Note::Retrying { error, secs: wait.as_secs() });
+            }
             match rx.recv_timeout(wait) {
                 Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return None,
                 Ok(Cmd::Now) => wait = FIRST, // asked by hand: try now, then start over from short pauses
@@ -575,18 +634,29 @@ impl Run {
 
     /// Live notifications: a second connection that only listens.
     fn listen(&self, client: &Client) {
-        let (client, tx, alive) = (client.clone(), self.tx.clone(), self.alive.clone());
+        let (mut client, tx, alive) = (client.clone(), self.tx.clone(), self.alive.clone());
         let _ = std::thread::Builder::new().name("sync-events".into()).spawn(move || {
             while alive.load(Ordering::Relaxed) {
                 let _ = client.events(|_| drop(tx.send(Cmd::Now)), || alive.load(Ordering::Relaxed));
                 std::thread::sleep(Duration::from_secs(5));
+                client.check_again();
             }
         });
     }
 
-    /// Signs in (or uses the kept token) and checks the passphrase; hands the keys and the
-    /// account's salt to the app.
-    fn connect(&self) -> Result<(Client, Keys), Failed> {
+    fn look(&self) {
+        match self.reach() {
+            Ok(client) => {
+                let version = client.info().ok().and_then(|i| i["version"].as_str().map(str::to_string)).unwrap_or_default();
+                self.set(Phase::Off, &Note::Found { version });
+            }
+            Err(e) => self.set(Phase::Error, &e.note()),
+        }
+        self.alive.store(false, Ordering::Relaxed);
+    }
+
+    /// Finds the server and makes sure it is one of ours; sends nothing of the account.
+    fn reach(&self) -> Result<Client, Failed> {
         let (app, account) = (self.job.app, &self.job.account);
         self.set(Phase::Connecting, &Note::Connecting);
         let server = with_scheme(&account.server);
@@ -600,10 +670,15 @@ impl Run {
                 if let Ok(pin) = server_pin(&server)
                     && Some(pin.as_str()) != opt(&account.pin).map(str::to_lowercase).as_deref()
                 {
+                    // no use in comparing the fingerprint of another server
+                    if Client::new(&server, Some(&pin)).is_ok_and(|c| matches!(c.info(), Err(ApiError::NotOurs))) {
+                        return Err(self.foreign());
+                    }
                     self.update(|s| s.offer = Some(PinOffer { pin, changed: opt(&account.pin).is_some() }));
                 }
                 return Err(Failed::Refused(Note::CheckFingerprint.text((self.english)())));
             }
+            Err(ApiError::NotOurs) => return Err(self.foreign()),
             Err(e) => return Err(Failed::Unreachable(e.to_string())),
         };
         let channels = info_has_channels(&info);
@@ -611,7 +686,26 @@ impl Run {
             return Err(Failed::Refused(Note::ServerTooOld.text((self.english)())));
         }
         let trash_days = client.trash_days();
-        self.update(|s| (s.old_server, s.trash_days) = (!channels, trash_days));
+        self.update(|s| {
+            (s.old_server, s.trash_days) = (!channels, trash_days);
+            (s.reached, s.foreign) = (true, false);
+            if server != account.server.trim() {
+                s.server = Some(server);
+            }
+        });
+        Ok(client)
+    }
+
+    fn foreign(&self) -> Failed {
+        self.update(|s| (s.reached, s.foreign) = (false, true));
+        Failed::Foreign
+    }
+
+    /// Signs in (or uses the kept token) and checks the passphrase; hands the keys and the
+    /// account's salt to the app.
+    fn connect(&self) -> Result<(Client, Keys), Failed> {
+        let mut client = self.reach()?;
+        let account = &self.job.account;
         match &account.token {
             Some(t) => client.token = Some(t.clone()),
             None => {
@@ -619,9 +713,6 @@ impl Run {
                 let token = client.token.clone();
                 self.update(|s| s.token = token);
             }
-        }
-        if server != account.server.trim() {
-            self.update(|s| s.server = Some(server));
         }
         self.set(Phase::Connecting, &Note::CheckingPassphrase);
         let keys = unlock(&client, &self.job.passphrase).map_err(|e| Failed::Refused(e.to_string()))?;
@@ -641,14 +732,15 @@ impl Run {
                 self.update(|s| s.usage = usage);
                 self.set(Phase::Ok, &Note::Checked);
             }
-            Err(Failed::Unreachable(e)) if account.token.is_some() && !account.salt.is_empty() => match Keys::derive(&self.job.passphrase, &account.salt) {
+            Err(e @ (Failed::Unreachable(_) | Failed::Foreign)) if account.token.is_some() && !account.salt.is_empty() => match Keys::derive(&self.job.passphrase, &account.salt) {
                 Ok(keys) => {
                     self.update(|s| s.keys = Some(keys));
-                    self.set(Phase::Ok, &Note::Offline(e));
+                    let note = if let Failed::Unreachable(e) = e { Note::Offline(e) } else { Note::ForeignOffline };
+                    self.set(Phase::Ok, &note);
                 }
                 Err(e) => self.set(Phase::Error, &Note::Error(e.to_string())),
             },
-            Err(Failed::Unreachable(e) | Failed::Refused(e)) => self.set(Phase::Error, &Note::Error(e)),
+            Err(e) => self.set(Phase::Error, &e.note()),
         }
     }
 }
@@ -656,6 +748,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::fake;
 
     /// A run against a port nobody listens on (the server is "off").
     fn unreachable_run(token: Option<&str>) -> (Run, Receiver<Cmd>) {
@@ -693,7 +786,7 @@ mod tests {
         // an address outside the own network never falls back to http
         assert_eq!(with_scheme("0.0.0.1:9"), "https://0.0.0.1:9");
         // a server without TLS answers the handshake with plain HTTP: http it is
-        let (url, _) = crate::client::fake::serve(vec![(400, String::new())]);
+        let (url, _) = fake::serve(vec![(400, String::new())]);
         let bare = url.trim_start_matches("http://");
         assert_eq!(with_scheme(bare), url);
     }
@@ -701,12 +794,81 @@ mod tests {
     #[test]
     fn the_found_address_is_handed_over() {
         // the handshake that is no TLS, then /info
-        let (url, _) = crate::client::fake::serve(vec![(400, String::new()), (200, "{}".into())]);
+        let (url, _) = fake::serve(vec![(400, String::new()), (200, fake::info("FormPly3D Sync"))]);
         let (mut run, _rx) = unreachable_run(Some("t"));
         run.job.account.server = url.trim_start_matches("http://").into();
         assert!(run.connect().is_err()); // the account does not answer any more
         let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(s.server.as_deref(), Some(url.as_str()));
+    }
+
+    #[test]
+    fn a_first_sign_in_to_another_server_sends_nothing_and_ends() {
+        let (url, rx) = fake::serve(vec![(200, fake::info("Cartarium Server")), (200, "{}".into())]);
+        let (mut run, cmds) = unreachable_run(None);
+        run.job.account = Account { server: url, user: "peter".into(), ..Account::default() };
+        run.job.password = "geheim".into();
+        assert!(run.connect_for_sync(&cmds).is_none());
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!((s.phase, s.message.as_str()), (Phase::Error, "Dies ist kein FormPly3D Sync Server."));
+        assert!(s.foreign && !s.reached && s.server.is_none() && s.token.is_none());
+        assert!(s.asks_address(false) && s.asks_address(true), "no fields for name and password");
+        fake::only_info(&rx);
+    }
+
+    #[test]
+    fn a_wrong_kept_address_gets_no_token_and_recovers() {
+        // another server has the address at first, later it is ours again
+        let (url, rx) = fake::serve(vec![(404, "<html>".into()), (200, fake::info("FormPly3D Sync"))]);
+        let (mut run, cmds) = unreachable_run(Some("t"));
+        run.job.account.server = url;
+        assert!(matches!(run.connect(), Err(Failed::Foreign)));
+        fake::only_info(&rx);
+        run.tx.send(Cmd::Stop).ok();
+        let again = run.reach();
+        assert!(again.is_ok_and(|c| c.token.is_none()));
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(s.reached && !s.foreign);
+        drop(s);
+        // while it lasts the worker keeps trying instead of giving the account up
+        let (url, rx) = fake::serve(vec![(200, "[]".into())]);
+        run.job.account.server = url;
+        assert!(run.connect_for_sync(&cmds).is_none()); // stopped in the first pause
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(s.message, "Dies ist kein FormPly3D Sync Server. Neuer Versuch in 5 s");
+        assert_eq!(run.job.account.token.as_deref(), Some("t"));
+        fake::only_info(&rx);
+    }
+
+    #[test]
+    fn a_stopped_worker_leaves_the_status_alone() {
+        let (url, _rx) = fake::serve(vec![(200, fake::info("Cartarium Server"))]);
+        let (mut run, _cmds) = unreachable_run(None);
+        run.job.account.server = url;
+        run.status.lock().unwrap_or_else(|e| e.into_inner()).set(Phase::Off, "Pausiert");
+        run.alive.store(false, Ordering::Relaxed);
+        assert!(run.connect().is_err());
+        let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(s.message == "Pausiert" && s.phase == Phase::Off && !s.foreign);
+    }
+
+    #[test]
+    fn looking_reports_who_answers() {
+        let look = |url: &str| {
+            let (mut run, _rx) = unreachable_run(None);
+            run.job.account.server = url.into();
+            run.look();
+            assert!(!run.alive.load(Ordering::Relaxed));
+            let s = run.status.lock().unwrap_or_else(|e| e.into_inner());
+            (s.reached, s.foreign, s.message.clone())
+        };
+        let (url, rx) = fake::serve(vec![(200, fake::info("FormPly3D Sync"))]);
+        assert_eq!(look(&url), (true, false, "Server gefunden: FormPly3D Sync 1.0.9".into()));
+        fake::only_info(&rx);
+        // nobody there: no connection, as before, and not "another server"
+        let (reached, foreign, message) = look("http://127.0.0.1:1");
+        assert!(!reached && !foreign && message.starts_with("Server nicht erreichbar"), "{message}");
+        assert_eq!(Note::Foreign.text(true), "This is not a FormPly3D Sync server.");
     }
 
     #[test]

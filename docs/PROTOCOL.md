@@ -26,6 +26,14 @@ den Fingerabdruck `sha256:<64 hex>`. Das ist SHA-256 über das *SubjectPublicKey
 des Server-Zertifikats. Die App speichert ihn bei der Einrichtung und akzeptiert danach nur
 noch genau diesen Schlüssel. Ohne Pin wird normal gegen die System-Zertifizierungsstellen geprüft.
 
+## Erkennen des Servers
+
+Vor allem anderen fragt der Client `GET /api/v1/info`, ohne Token. Nur wenn das Feld `name`
+genau `FormPly3D Sync` lautet, sendet er Zugangsdaten. Jede andere Antwort (fremder Name, HTML,
+`404`, anderes JSON) heißt: „Dies ist kein FormPly3D Sync Server.“ Keine Antwort, `429` und `502`
+bis `504` (Proxy ohne Server dahinter) gelten als nicht erreichbar. Vor jedem Abgleich wird neu
+gefragt, weil inzwischen ein anderer Server unter der Adresse antworten kann.
+
 ## Authentifizierung
 
 `POST /api/v1/auth/login`

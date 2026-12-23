@@ -7,7 +7,7 @@ WORKDIR /src
 COPY go.mod ./
 RUN go mod download
 COPY . .
-ARG VERSION=1.0.9
+ARG VERSION=1.0.10
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/RetroPeter/FormPly3D-Sync/internal/server.Version=${VERSION}" \
       -o /out/formply-sync ./cmd/formply-sync \

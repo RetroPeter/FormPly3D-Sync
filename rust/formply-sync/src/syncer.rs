@@ -767,7 +767,7 @@ mod channel_tests {
             // "b": the server says vault (an old client's view of a mixed list)
             {"id": "b", "rev": 1, "seq": 2, "meta": "kaputt", "channel": "vault"},
         ], "seq": 2, "next": 2, "more": false});
-        let (url, rx) = fake::serve(vec![(200, changes.to_string())]);
+        let (url, rx) = fake::serve(vec![(200, fake::info("FormPly3D Sync")), (200, changes.to_string())]);
         let dir = std::env::temp_dir().join(format!("formply-sync-channel-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let lines = Arc::new(Mutex::new(Vec::new()));
@@ -779,6 +779,7 @@ mod channel_tests {
         let lines = lines.lock().unwrap().clone();
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines.iter().all(|l| l.starts_with("Übersprungen") && l.contains("vault")), "{lines:?}");
+        assert!(rx.recv().unwrap().starts_with("GET /api/v1/info"));
         assert!(rx.recv().unwrap().contains("channel=design"));
         assert!(rx.try_recv().is_err(), "nothing downloaded");
         assert!(!dir.join("Teil.formply").exists());
@@ -795,7 +796,7 @@ mod channel_tests {
         let dir = std::env::temp_dir().join(format!("formply-sync-gone-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let keys = Keys::derive_with("eine passphrase", "AAECAwQFBgcICQoLDA0ODw==", 1000).unwrap();
-        let (url, _rx) = fake::serve(vec![(200, empty_changes())]);
+        let (url, _rx) = fake::serve(vec![(200, fake::info("FormPly3D Sync")), (200, empty_changes())]);
         let mut s = Syncer { dir: dir.join("fehlt"), scope: Scope::Designs, client: Client::new(&url, None).unwrap(), keys, log: Box::new(|_| {}), allow_mass_delete: false };
         assert!(matches!(s.sync(), Err(SyncError::FolderMissing(_))));
         // twelve synced files, all gone but one

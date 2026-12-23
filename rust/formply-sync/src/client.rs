@@ -3,6 +3,7 @@
 use crate::http::{Endpoint, HttpError, Response};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
+use std::time::Duration;
 
 #[derive(Debug)]
 pub enum ApiError {
@@ -10,6 +11,8 @@ pub enum ApiError {
     /// The server answered with an error (status, code, message, current item on a conflict).
     Server { status: u16, code: String, message: String, current: Option<Box<Item>> },
     Decode(String),
+    /// Whatever answers at the address, it is no FormPly3D Sync server (see [`Client::info`]).
+    NotOurs,
 }
 
 impl std::fmt::Display for ApiError {
@@ -22,6 +25,7 @@ impl std::fmt::Display for ApiError {
             ApiError::Server { status: 429, .. } => write!(f, "Zu viele Fehlversuche, bitte später erneut versuchen"),
             ApiError::Server { status, message, .. } => write!(f, "Server: {status} {message}"),
             ApiError::Decode(m) => write!(f, "Unerwartete Antwort: {m}"),
+            ApiError::NotOurs => write!(f, "Dies ist kein {SERVER_NAME} Server."),
         }
     }
 }
@@ -45,9 +49,29 @@ impl ApiError {
     pub fn is_not_found(&self) -> bool {
         matches!(self, ApiError::Server { status: 404 | 410, .. })
     }
+
+    /// For the answer to `/info`: an error that is not one of our server (or of a proxy in
+    /// front of it that does not reach it right now) comes from something else.
+    fn or_not_ours(self) -> ApiError {
+        let ours = match &self {
+            ApiError::Http(HttpError::Protocol(_)) | ApiError::Decode(_) => false,
+            ApiError::Http(HttpError::Io(e)) => e.kind() != std::io::ErrorKind::InvalidData,
+            ApiError::Server { status, code, message, .. } => match status {
+                429 | 502..=504 => true,
+                403 => code == "forbidden",                 // the server's network guard
+                400 => message.contains("to an HTTPS server"), // http:// typed for its https port
+                _ => false,
+            },
+            ApiError::Http(_) | ApiError::NotOurs => true,
+        };
+        if ours { self } else { ApiError::NotOurs }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, ApiError>;
+
+/// What the server calls itself in `/api/v1/info`.
+pub const SERVER_NAME: &str = "FormPly3D Sync";
 
 /// The channel of FormPly3D: its designs. Other apps on the same account (FormPly3D Vault:
 /// "vault") keep theirs apart on the server (Sync 1.0).
@@ -135,7 +159,7 @@ pub struct Client {
     /// The app's name, sent at sign-in (the server lists it with the device): "FormPly3D" or
     /// "FormPly3D Vault".
     pub app: String,
-    /// The server's `/info`, asked once per client.
+    /// The server's `/info`, asked before anything else (see [`Client::info`]).
     info: std::sync::OnceLock<serde_json::Value>,
 }
 
@@ -178,7 +202,12 @@ impl Client {
     }
 
     fn send(&self, method: &str, path: &str, extra: &[(&str, String)], body: Option<(&mut dyn Read, u64, &str)>) -> Result<Response> {
-        let resp = self.ep.request(method, path, &self.headers(extra), body)?;
+        self.info()?; // password and token only go to a server that is ours
+        Self::checked(self.ep.request(method, path, &self.headers(extra), body, Duration::from_secs(120))?)
+    }
+
+    /// The response, or the error it reports.
+    fn checked(resp: Response) -> Result<Response> {
         if resp.status >= 300 {
             let status = resp.status;
             let raw = resp.bytes(64 * 1024)?;
@@ -200,12 +229,25 @@ impl Client {
         serde_json::from_slice(&raw).map_err(|e| ApiError::Decode(e.to_string()))
     }
 
+    /// What the server says about itself, asked once and without the token. Anything but a
+    /// FormPly3D Sync server is [`ApiError::NotOurs`]; every other request asks this first.
     pub fn info(&self) -> Result<serde_json::Value> {
         if let Some(v) = self.info.get() {
             return Ok(v.clone());
         }
-        let v = self.json("GET", "/api/v1/info", None)?;
+        let v = self.ask_info().map_err(ApiError::or_not_ours)?;
         Ok(self.info.get_or_init(|| v).clone())
+    }
+
+    fn ask_info(&self) -> Result<serde_json::Value> {
+        let resp = Self::checked(self.ep.request("GET", "/api/v1/info", &[], None, Duration::from_secs(20))?)?;
+        let v: serde_json::Value = serde_json::from_slice(&resp.bytes(1024 * 1024)?).map_err(|e| ApiError::Decode(e.to_string()))?;
+        if v["name"] == SERVER_NAME { Ok(v) } else { Err(ApiError::NotOurs) }
+    }
+
+    /// The next request checks again who answers: another server may have taken the address.
+    pub fn check_again(&mut self) {
+        self.info.take();
     }
 
     /// The largest blob the server takes (encrypted size), if it says.
@@ -241,6 +283,7 @@ impl Client {
             token: String,
             account: Account,
         }
+        self.info()?;
         let mut body = serde_json::json!({"username": user, "password": password, "device_name": device});
         // servers without "device_app" reject unknown fields
         if self.features().iter().any(|f| f == "device_app") {
@@ -376,6 +419,18 @@ pub(crate) mod fake {
     use std::net::TcpListener;
     use std::sync::mpsc::{Receiver, channel};
 
+    /// What a server with this name answers to `/info`.
+    pub fn info(name: &str) -> String {
+        serde_json::json!({"name": name, "version": "1.0.9", "features": ["channels", "device_app"]}).to_string()
+    }
+
+    /// The server was asked for `/info` once, without a token, and got nothing else.
+    pub fn only_info(rx: &Receiver<String>) {
+        let got = rx.recv().unwrap();
+        assert!(got.starts_with("GET /api/v1/info HTTP/1.1") && !got.contains("Authorization"), "{got}");
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "asked for more than /info");
+    }
+
     pub fn serve(answers: Vec<(u16, String)>) -> (String, Receiver<String>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -446,16 +501,17 @@ mod tests {
     fn requests_carry_the_channel() {
         let sse = "event: change\ndata: {\"seq\":7,\"channel\":\"vault\"}\n\nevent: change\ndata: {\"seq\":8,\"channel\":\"design\"}\n\nevent: change\ndata: {\"seq\":9}\n\n";
         let (url, rx) = fake::serve(vec![
+            (200, fake::info(SERVER_NAME)),
             (200, json!({"items": [{"id": "a", "rev": 1, "seq": 3, "channel": "design"}, {"id": "b", "rev": 1, "seq": 5}], "seq": 5, "next": 5, "more": false}).to_string()),
             (200, "blob".into()),
             (200, json!({"item": {"id": "a", "rev": 2, "channel": "design"}}).to_string()),
             (200, json!({"item": {"id": "a", "rev": 3, "deleted": true}}).to_string()),
             (200, sse.into()),
-            (200, json!({"features": ["channels", "device_app"]}).to_string()),
             (200, json!({"token": "t", "account": {"user_id": "u", "username": "n", "e2e_salt": "s"}}).to_string()),
         ]);
         let mut c = Client::new(&url, None).unwrap();
         let (items, seq) = c.changes(0).unwrap();
+        assert!(rx.recv().unwrap().starts_with("GET /api/v1/info HTTP/1.1"));
         assert_eq!((items.len(), seq), (2, 5));
         assert_eq!((items[0].channel(), items[1].channel()), ("design", "design"), "missing = design");
         assert!(rx.recv().unwrap().starts_with("GET /api/v1/changes?since=0&channel=design HTTP/1.1"));
@@ -472,7 +528,6 @@ mod tests {
         assert!(rx.recv().unwrap().starts_with("GET /api/v1/events?channel=design HTTP/1.1"));
         assert_eq!(seen, vec![8, 9], "another channel's change is not ours; an old server's is");
         c.login("n", "p", "Gerät").unwrap();
-        assert!(rx.recv().unwrap().starts_with("GET /api/v1/info HTTP/1.1"));
         let login = rx.recv().unwrap();
         let body: serde_json::Value = serde_json::from_str(login.rsplit("\r\n").next().unwrap()).unwrap();
         assert_eq!(body["app"], "FormPly3D");
@@ -483,12 +538,81 @@ mod tests {
     #[test]
     fn an_old_server_gets_no_app_field() {
         // servers before "device_app" reject unknown fields at sign-in
-        let (url, rx) = fake::serve(vec![(200, json!({"version": "0.2.1"}).to_string()), (200, json!({"token": "t", "account": {"user_id": "u", "username": "n", "e2e_salt": "s"}}).to_string())]);
+        let (url, rx) = fake::serve(vec![(200, json!({"name": SERVER_NAME, "version": "1.0.3"}).to_string()), (200, json!({"token": "t", "account": {"user_id": "u", "username": "n", "e2e_salt": "s"}}).to_string())]);
         Client::new(&url, None).unwrap().login("n", "p", "Gerät").unwrap();
         rx.recv().unwrap();
         let login = rx.recv().unwrap();
         let body: serde_json::Value = serde_json::from_str(login.rsplit("\r\n").next().unwrap()).unwrap();
         assert!(body.get("app").is_none(), "{body}");
+    }
+
+    #[test]
+    fn only_our_server_gets_password_and_token() {
+        for (status, body) in [
+            (200, fake::info("Cartarium Server")),
+            (200, json!({"features": ["channels"], "channels": []}).to_string()),
+            (200, "[1, 2]".into()),
+            (200, "<!doctype html><title>Router</title>".into()),
+            (404, "404 page not found".into()),
+            (404, json!({"error": "not_found"}).to_string()),
+            (401, String::new()),
+            (301, String::new()),
+            (500, "<html>".into()),
+        ] {
+            let (url, rx) = fake::serve(vec![(status, body.clone()), (200, "{}".into())]);
+            let mut c = Client::new(&url, None).unwrap();
+            assert!(matches!(c.login("n", "geheim", "Gerät"), Err(ApiError::NotOurs)), "{status} {body}");
+            fake::only_info(&rx);
+            // a kept token stays here as well, also when signing out
+            let (url, rx) = fake::serve(vec![(status, body.clone()), (200, "{}".into())]);
+            let mut c = Client::new(&url, None).unwrap();
+            c.token = Some("t".into());
+            assert!(matches!(c.logout(), Err(ApiError::NotOurs)), "{status} {body}");
+            fake::only_info(&rx);
+        }
+    }
+
+    #[test]
+    fn errors_of_our_own_server_keep_their_meaning() {
+        for (status, body, says) in [
+            (502, "Bad Gateway".to_string(), "502"),
+            (403, json!({"error": "forbidden", "message": "nur im LAN"}).to_string(), "nur im LAN"),
+            (400, "Client sent an HTTP request to an HTTPS server.".into(), "HTTPS"),
+        ] {
+            let (url, _rx) = fake::serve(vec![(status, body)]);
+            let e = Client::new(&url, None).unwrap().info().unwrap_err();
+            assert!(!matches!(e, ApiError::NotOurs) && e.to_string().contains(says), "{e}");
+        }
+        // nobody listens
+        assert!(matches!(Client::new("http://127.0.0.1:1", None).unwrap().info(), Err(ApiError::Http(HttpError::Connect(_)))));
+    }
+
+    #[test]
+    fn what_is_no_http_is_not_ours_and_silence_is_no_answer() {
+        for (answer, ours) in [(&b"SSH-2.0-OpenSSH_9.9\r\n"[..], false), (b"\xff\xfe\x00\r\n", false), (b"", true)] {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0; 1024]);
+                let _ = std::io::Write::write_all(&mut s, answer);
+            });
+            let e = Client::new(&url, None).unwrap().info().unwrap_err();
+            assert_eq!(matches!(e, ApiError::NotOurs), !ours, "{e:?}");
+        }
+    }
+
+    #[test]
+    fn another_server_on_the_address_later_gets_nothing() {
+        let (url, rx) = fake::serve(vec![(200, fake::info(SERVER_NAME)), (200, "{}".into()), (200, fake::info("GoodsList"))]);
+        let mut c = Client::new(&url, None).unwrap();
+        c.token = Some("t".into());
+        c.logout().unwrap();
+        c.check_again();
+        assert!(matches!(c.changes(0), Err(ApiError::NotOurs)));
+        assert!(rx.recv().unwrap().starts_with("GET /api/v1/info"));
+        assert!(rx.recv().unwrap().contains("Authorization: Bearer t"));
+        fake::only_info(&rx);
     }
 
     #[test]

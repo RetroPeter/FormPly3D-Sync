@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/RetroPeter/FormPly3D-Sync/internal/netguard"
@@ -91,6 +93,22 @@ type Client struct {
 	Channel string
 	// App names the app in the server's device list (sent only to servers that support it).
 	App string
+	// ours: the server was seen to be a FormPly3D Sync server (see Identify).
+	ours atomic.Bool
+}
+
+const infoPath = "/api/v1/info"
+
+// ErrNotOurs: whatever answers at the address, it is no FormPly3D Sync server.
+var ErrNotOurs = errors.New("this is not a FormPly3D Sync server")
+
+// Identify makes sure a FormPly3D Sync server answers at the address, without sending the
+// token. Every other call does this once by itself; call it before asking for a password, and
+// again when another server may have taken the address.
+func (c *Client) Identify(ctx context.Context) error {
+	c.ours.Store(false)
+	_, err := c.Info(ctx)
+	return err
 }
 
 // DefaultChannel is the channel of FormPly3D designs.
@@ -120,7 +138,7 @@ func (c *Client) Features(ctx context.Context) (map[string]bool, error) {
 	var out struct {
 		Features []string `json:"features"`
 	}
-	if _, err := c.do(ctx, "GET", "/api/v1/info", nil, nil, &out); err != nil {
+	if _, err := c.do(ctx, "GET", infoPath, nil, nil, &out); err != nil {
 		return nil, err
 	}
 	m := map[string]bool{}
@@ -149,10 +167,17 @@ func New(base, pin string) (*Client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tc
 	tr.ForceAttemptHTTP2 = true
-	return &Client{Base: u.String(), HTTP: &http.Client{Transport: tr}}, nil
+	// the API never redirects: whoever does is another server
+	stay := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{Base: u.String(), HTTP: &http.Client{Transport: tr, CheckRedirect: stay}}, nil
 }
 
 func (c *Client) do(ctx context.Context, method, path string, hdr http.Header, body io.Reader, out any) (*http.Response, error) {
+	if path != infoPath && !c.ours.Load() {
+		if err := c.Identify(ctx); err != nil {
+			return nil, err // password and token only go to a server that is ours
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, body)
 	if err != nil {
 		return nil, err
@@ -166,7 +191,7 @@ func (c *Client) do(ctx context.Context, method, path string, hdr http.Header, b
 			req.Body = http.NoBody
 		}
 	}
-	if c.Token != "" {
+	if c.Token != "" && path != infoPath {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	if body != nil && req.Header.Get("Content-Type") == "" {
@@ -197,11 +222,39 @@ func jsonBody(v any) io.Reader {
 	return bytes.NewReader(b)
 }
 
-// Info returns public server information.
+// Info returns public server information, or ErrNotOurs.
 func (c *Client) Info(ctx context.Context) (map[string]any, error) {
 	var out map[string]any
-	_, err := c.do(ctx, "GET", "/api/v1/info", nil, nil, &out)
-	return out, err
+	if _, err := c.do(ctx, "GET", infoPath, nil, nil, &out); err != nil {
+		if fromOurs(err) {
+			return nil, err
+		}
+		return nil, ErrNotOurs
+	}
+	if out["name"] != "FormPly3D Sync" {
+		return nil, ErrNotOurs
+	}
+	c.ours.Store(true)
+	return out, nil
+}
+
+// fromOurs reports whether a failed /info may still be our server (or a proxy in front of it
+// that does not reach it right now), or nobody answered. The rules of the Rust client.
+func fromOurs(err error) bool {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		switch ae.Status {
+		case 429, 502, 503, 504:
+			return true
+		case 403:
+			return ae.Code == "forbidden" // the network guard
+		case 400:
+			return strings.Contains(ae.Message, "to an HTTPS server") // http:// typed for its https port
+		}
+		return false
+	}
+	var ne net.Error // the request failed; all else is an answer that is no JSON object
+	return errors.As(err, &ne) && !strings.Contains(err.Error(), "malformed HTTP")
 }
 
 // Login registers this device and stores the token in c.Token.

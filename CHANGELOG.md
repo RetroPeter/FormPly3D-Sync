@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.0.10
+
+- Rust-Client und Kommandozeile prüfen vor der Anmeldung und vor jedem Abgleich, ob unter der Adresse ein FormPly3D Sync Server antwortet. Passwort und Token gehen an keinen anderen Server; die Meldung lautet „Dies ist kein FormPly3D Sync Server.“
+- Der Server selbst ist unverändert, die Prüfung passt zu allen Versionen ab 1.0.3.
+
 ## 1.0.9
 
 - Rust-Client: Als Server-Adresse reicht die Adresse ohne https:// oder http:// (etwa 192.168.178.30:9090). Zuerst wird https probiert, auch mit eigenem Zertifikat (dann erscheint wie bisher der Fingerabdruck), danach http, das aber nur im eigenen Netz. Die gefundene Adresse geht an die App, damit sie beim nächsten Start nicht neu sucht.

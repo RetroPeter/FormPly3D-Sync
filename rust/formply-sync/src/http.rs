@@ -213,10 +213,6 @@ impl Endpoint {
         self.tls.is_some()
     }
 
-    fn connect(&self) -> Result<Box<dyn ReadWrite>> {
-        self.connect_within(Duration::from_secs(10), Duration::from_secs(120))
-    }
-
     /// `connect` for each address of the host, `answer` for each read and write afterwards.
     fn connect_within(&self, connect: Duration, answer: Duration) -> Result<Box<dyn ReadWrite>> {
         // every address in turn: a name with IPv6 and IPv4 may answer on only one of them
@@ -245,9 +241,10 @@ impl Endpoint {
         }
     }
 
-    /// Sends one request. `body` is (reader, exact length, content type).
-    pub fn request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<(&mut dyn Read, u64, &str)>) -> Result<Response> {
-        let mut stream = self.connect()?;
+    /// Sends one request. `body` is (reader, exact length, content type); `answer`: see
+    /// [`Endpoint::connect_within`].
+    pub fn request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<(&mut dyn Read, u64, &str)>, answer: Duration) -> Result<Response> {
+        let mut stream = self.connect_within(Duration::from_secs(10), answer)?;
         let mut head = format!("{method} {}{path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: FormPly3D\r\n", self.base_path, self.host_header());
         for (k, v) in headers {
             if v.contains(['\r', '\n']) {
@@ -337,7 +334,9 @@ impl Response {
     fn read(stream: Box<dyn ReadWrite>) -> Result<Response> {
         let mut r = BufReader::new(stream);
         let mut line = String::new();
-        read_line(&mut r, &mut line)?;
+        if read_line(&mut r, &mut line)? == 0 {
+            return Err(HttpError::Io(std::io::ErrorKind::UnexpectedEof.into())); // hung up: no answer at all
+        }
         let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| HttpError::Protocol(line.trim().to_string()))?;
         let mut headers = Vec::new();
         loop {
