@@ -214,6 +214,31 @@ fn unusable_name(e: &std::io::Error) -> bool {
     matches!(e.kind(), InvalidFilename | NotADirectory | IsADirectory | AlreadyExists)
 }
 
+/// File names up to this many bytes are taken everywhere, also on an encrypted Synology folder
+/// (143); most systems take 255.
+const SAFE_NAME: usize = 143;
+
+/// `rel` with `mark` (ASCII) before its extension. Past [`SAFE_NAME`] the end of the name makes
+/// room for the mark: the result is then no longer than `rel`, which this device already holds.
+fn marked_name(rel: &str, mark: &str) -> String {
+    let start = rel.rfind('/').map_or(0, |i| i + 1);
+    let (folder, name) = rel.split_at(start);
+    let (base, ext) = match name.rfind('.') {
+        // what follows a dot far from the end is no extension but part of the name
+        Some(dot) if dot > 0 && name.len() - dot <= 32 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let mut base = base.to_string();
+    // a character is at least as long as one of the mark's, in bytes and in UTF-16 (Windows)
+    for _ in 0..mark.len() {
+        if base.len() + mark.len() + ext.len() <= SAFE_NAME {
+            break;
+        }
+        base.pop();
+    }
+    format!("{folder}{base}{mark}{ext}")
+}
+
 fn new_id() -> Result<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|e| SyncError::Other(e.to_string()))?;
@@ -335,14 +360,10 @@ impl Syncer {
     }
 
     fn conflict_name(&self, rel: &str) -> String {
-        let (base, ext) = match rel.rsplit_once('.') {
-            Some((b, e)) if !b.is_empty() && !e.contains('/') => (b.to_string(), format!(".{e}")),
-            _ => (rel.to_string(), String::new()),
-        };
         let stamp = now_stamp();
         for i in 1.. {
             let suffix = if i > 1 { format!(" {i}") } else { String::new() };
-            let cand = format!("{base} (Konflikt {stamp}{suffix}){ext}");
+            let cand = marked_name(rel, &format!(" (Konflikt {stamp}{suffix})"));
             if !self.abs(&cand).exists() {
                 return cand;
             }
@@ -738,6 +759,31 @@ mod tests {
             assert!(!unusable_name(&kind.into()), "{kind:?}");
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn conflict_copies_get_names_every_device_takes() {
+        let mark = " (Konflikt 2026-12-24 09-30-00)";
+        for (rel, want) in [
+            ("Teil.formply", "Teil (Konflikt 2026-12-24 09-30-00).formply"),
+            ("v1.0/Halter", "v1.0/Halter (Konflikt 2026-12-24 09-30-00)"),
+            ("a/.jsonl", "a/.jsonl (Konflikt 2026-12-24 09-30-00)"),
+        ] {
+            assert_eq!(marked_name(rel, mark), want);
+        }
+        for c in ["x", "ü", "模", "🔩"] {
+            for ext in [".stl", ".formply", "", ".kein Dateityp, nur ein Punkt mitten im Namen"] {
+                for len in 1..=255 {
+                    let name = format!("{}{ext}", c.repeat(len));
+                    let got = marked_name(&format!("Teile/{name}"), mark);
+                    let got = got.strip_prefix("Teile/").unwrap();
+                    assert!(got.len() <= SAFE_NAME.max(name.len()), "{name}");
+                    assert!(got.encode_utf16().count() <= SAFE_NAME.max(name.encode_utf16().count()), "{name}");
+                    assert!(got.starts_with(c) && got.contains(mark), "{got}");
+                    assert!(ext.len() > 32 || got.ends_with(&format!("{mark}{ext}")), "{got}");
+                }
+            }
+        }
     }
 
     #[test]
