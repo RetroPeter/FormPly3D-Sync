@@ -200,18 +200,30 @@ pub fn read_settings<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// Writes a settings file only its owner may read.
+/// Writes a settings file only its owner may read: into a copy that then replaces the file, so
+/// a crash while writing leaves the old settings and never half a file (which reads as "no
+/// settings" and would sign the device out).
 pub fn write_settings<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::write(path, serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?)?;
+    let json = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    // a leftover copy could have other rights than a new one gets
+    let _ = std::fs::remove_file(&tmp);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
     }
-    Ok(())
+    let mut file = open.open(&tmp)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(tmp, path)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -875,6 +887,26 @@ mod tests {
     fn fingerprints_are_grouped() {
         let offer = PinOffer { pin: "sha256:2468dfd6ccc363f2aa".into(), changed: false };
         assert_eq!(offer.grouped(), "sha256: 2468dfd6 ccc363f2 aa");
+    }
+
+    #[test]
+    fn settings_are_replaced_not_overwritten() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("formply-sync-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("sync.json");
+        // a copy left by a crash, readable by everyone: it must not lend its rights
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("sync.json.tmp"), b"{")?;
+        write_settings(&file, &vec!["eins"])?;
+        write_settings(&file, &vec!["zwei"])?;
+        assert_eq!(read_settings::<Vec<String>>(&file), Some(vec!["zwei".to_string()]));
+        assert!(!dir.join("sync.json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(&dir)
     }
 
     #[test]

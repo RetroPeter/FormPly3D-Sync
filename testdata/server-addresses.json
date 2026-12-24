@@ -1,0 +1,437 @@
+{
+  "about": "Shared test addresses. This file is identical in every project (Codex Culinarium, Cartarium, GoodsList, FormPly3D Sync); change it everywhere at once and raise the version.",
+  "version": 1,
+  "rule": [
+    "https is allowed to every host; http only to a host in the own network or VPN.",
+    "Own network by spelling only, never by asking DNS: private IPv4 (10/8, 172.16/12, 192.168/16), loopback 127/8, link-local 169.254/16, VPN range 100.64/10; IPv6 ::1, fc00::/7, fe80::/10.",
+    "An IPv4 address is four decimal parts without leading zeros. Any other host whose last label starts with a digit (134744072, 0x08080808, 192.168.1) is not local.",
+    "Names: a single label that starts with a letter, or a name ending in .local, .lan, .home.arpa or .internal. Not .fritz.box.",
+    "IPv4-mapped IPv6 addresses are not local.",
+    "An address without a scheme is tried as https first, then as http (http only if local). A typed scheme stays; trailing slashes go."
+  ],
+  "hosts": [
+    {
+      "host": "192.168.178.30",
+      "local": true
+    },
+    {
+      "host": "10.0.0.5",
+      "local": true
+    },
+    {
+      "host": "172.16.0.1",
+      "local": true
+    },
+    {
+      "host": "172.31.255.254",
+      "local": true
+    },
+    {
+      "host": "127.0.0.1",
+      "local": true
+    },
+    {
+      "host": "169.254.10.20",
+      "local": true
+    },
+    {
+      "host": "100.64.0.1",
+      "local": true
+    },
+    {
+      "host": "100.127.255.254",
+      "local": true
+    },
+    {
+      "host": "::1",
+      "local": true
+    },
+    {
+      "host": "[::1]",
+      "local": true
+    },
+    {
+      "host": "fc00::1",
+      "local": true
+    },
+    {
+      "host": "fd00::1",
+      "local": true
+    },
+    {
+      "host": "fdff::1",
+      "local": true
+    },
+    {
+      "host": "[fd12:3456::1]",
+      "local": true
+    },
+    {
+      "host": "fe80::1",
+      "local": true
+    },
+    {
+      "host": "fe80::1%eth0",
+      "local": true
+    },
+    {
+      "host": "febf::1",
+      "local": true
+    },
+    {
+      "host": "nas",
+      "local": true
+    },
+    {
+      "host": "NAS",
+      "local": true
+    },
+    {
+      "host": "localhost",
+      "local": true
+    },
+    {
+      "host": "diskstation",
+      "local": true
+    },
+    {
+      "host": "xlocal",
+      "local": true
+    },
+    {
+      "host": "nas.",
+      "local": true
+    },
+    {
+      "host": "nas.local",
+      "local": true
+    },
+    {
+      "host": "nas.local.",
+      "local": true
+    },
+    {
+      "host": "NAS.LAN",
+      "local": true
+    },
+    {
+      "host": "server.home.arpa",
+      "local": true
+    },
+    {
+      "host": "box.internal",
+      "local": true
+    },
+    {
+      "host": "8.8.8.8",
+      "local": false
+    },
+    {
+      "host": "1.1.1.1",
+      "local": false
+    },
+    {
+      "host": "192.169.1.1",
+      "local": false
+    },
+    {
+      "host": "172.15.0.1",
+      "local": false
+    },
+    {
+      "host": "172.32.0.1",
+      "local": false
+    },
+    {
+      "host": "100.63.255.255",
+      "local": false
+    },
+    {
+      "host": "100.128.0.1",
+      "local": false
+    },
+    {
+      "host": "010.0.0.1",
+      "local": false
+    },
+    {
+      "host": "192.168.1",
+      "local": false
+    },
+    {
+      "host": "192.168.1.256",
+      "local": false
+    },
+    {
+      "host": "192.168.1.1.1",
+      "local": false
+    },
+    {
+      "host": "134744072",
+      "local": false
+    },
+    {
+      "host": "2130706433",
+      "local": false
+    },
+    {
+      "host": "0x7f000001",
+      "local": false
+    },
+    {
+      "host": "0x08080808",
+      "local": false
+    },
+    {
+      "host": "1nas",
+      "local": false
+    },
+    {
+      "host": "nas.5g",
+      "local": false
+    },
+    {
+      "host": "2001:db8::1",
+      "local": false
+    },
+    {
+      "host": "::",
+      "local": false
+    },
+    {
+      "host": "fbff::1",
+      "local": false
+    },
+    {
+      "host": "fec0::1",
+      "local": false
+    },
+    {
+      "host": "::ffff:192.168.1.5",
+      "local": false
+    },
+    {
+      "host": "fritz.box",
+      "local": false
+    },
+    {
+      "host": "nas.fritz.box",
+      "local": false
+    },
+    {
+      "host": "example.org",
+      "local": false
+    },
+    {
+      "host": "local.example.org",
+      "local": false
+    },
+    {
+      "host": "example.lan.org",
+      "local": false
+    },
+    {
+      "host": "evil.localx",
+      "local": false
+    },
+    {
+      "host": "_nas",
+      "local": false
+    },
+    {
+      "host": "-nas",
+      "local": false
+    },
+    {
+      "host": "",
+      "local": false
+    },
+    {
+      "host": " ",
+      "local": false
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://example.org",
+      "allowed": true
+    },
+    {
+      "url": "https://192.168.178.30:6060",
+      "allowed": true
+    },
+    {
+      "url": "https://8.8.8.8",
+      "allowed": true
+    },
+    {
+      "url": "http://192.168.178.30:6060",
+      "allowed": true
+    },
+    {
+      "url": "http://10.0.0.5",
+      "allowed": true
+    },
+    {
+      "url": "http://nas:4040",
+      "allowed": true
+    },
+    {
+      "url": "http://nas.local/pfad",
+      "allowed": true
+    },
+    {
+      "url": "http://localhost:8080",
+      "allowed": true
+    },
+    {
+      "url": "http://[::1]:4040",
+      "allowed": true
+    },
+    {
+      "url": "http://[fd00::1]",
+      "allowed": true
+    },
+    {
+      "url": "http://100.64.0.1:9090",
+      "allowed": true
+    },
+    {
+      "url": "http://example.org",
+      "allowed": false
+    },
+    {
+      "url": "http://8.8.8.8",
+      "allowed": false
+    },
+    {
+      "url": "http://134744072",
+      "allowed": false
+    },
+    {
+      "url": "http://2130706433",
+      "allowed": false
+    },
+    {
+      "url": "http://0x08080808:6060",
+      "allowed": false
+    },
+    {
+      "url": "http://010.0.0.1",
+      "allowed": false
+    },
+    {
+      "url": "http://192.168.1",
+      "allowed": false
+    },
+    {
+      "url": "http://[2001:db8::1]",
+      "allowed": false
+    },
+    {
+      "url": "http://fritz.box",
+      "allowed": false
+    },
+    {
+      "url": "http://nas.fritz.box:6060",
+      "allowed": false
+    },
+    {
+      "url": "ftp://nas",
+      "allowed": false
+    },
+    {
+      "url": "nas",
+      "allowed": false
+    },
+    {
+      "url": "192.168.178.30:6060",
+      "allowed": false
+    },
+    {
+      "url": "https://",
+      "allowed": false
+    },
+    {
+      "url": "",
+      "allowed": false
+    }
+  ],
+  "candidates": [
+    {
+      "input": "192.168.178.30:6060",
+      "urls": [
+        "https://192.168.178.30:6060",
+        "http://192.168.178.30:6060"
+      ]
+    },
+    {
+      "input": "nas",
+      "urls": [
+        "https://nas",
+        "http://nas"
+      ]
+    },
+    {
+      "input": "  nas.local  ",
+      "urls": [
+        "https://nas.local",
+        "http://nas.local"
+      ]
+    },
+    {
+      "input": "example.org",
+      "urls": [
+        "https://example.org"
+      ]
+    },
+    {
+      "input": "kochen.example.de/",
+      "urls": [
+        "https://kochen.example.de"
+      ]
+    },
+    {
+      "input": "134744072",
+      "urls": [
+        "https://134744072"
+      ]
+    },
+    {
+      "input": "fritz.box",
+      "urls": [
+        "https://fritz.box"
+      ]
+    },
+    {
+      "input": "https://example.org/",
+      "urls": [
+        "https://example.org"
+      ]
+    },
+    {
+      "input": "http://192.168.178.30:6060",
+      "urls": [
+        "http://192.168.178.30:6060"
+      ]
+    },
+    {
+      "input": "http://nas//",
+      "urls": [
+        "http://nas"
+      ]
+    },
+    {
+      "input": "http://example.org",
+      "urls": []
+    },
+    {
+      "input": "http://134744072",
+      "urls": []
+    },
+    {
+      "input": "",
+      "urls": []
+    }
+  ]
+}

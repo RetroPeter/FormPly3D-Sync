@@ -207,6 +207,13 @@ fn clean_rel(p: &str) -> Option<String> {
     (!c.is_empty() && parts.first() != Some(&STATE_DIR)).then_some(c)
 }
 
+/// The error says this device cannot create that name at all (characters Windows forbids, a
+/// name too long, a file where a folder would be): no later run can do better.
+fn unusable_name(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{AlreadyExists, InvalidFilename, IsADirectory, NotADirectory};
+    matches!(e.kind(), InvalidFilename | NotADirectory | IsADirectory | AlreadyExists)
+}
+
 fn new_id() -> Result<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|e| SyncError::Other(e.to_string()))?;
@@ -356,7 +363,13 @@ impl Syncer {
         }
         let dst = self.abs(rel);
         let dir = dst.parent().map(Path::to_path_buf).unwrap_or_else(|| self.dir.clone());
-        fs::create_dir_all(&dir)?;
+        // a name that cannot exist here is the item's own fault, like content that does not
+        // open: `sync` skips it and names the file, instead of stopping at it on every run
+        let named = |e: std::io::Error| match unusable_name(&e) {
+            true => SyncError::Other(format!("{rel}: dieser Name geht auf diesem Gerät nicht ({e})")),
+            false => e.into(),
+        };
+        fs::create_dir_all(&dir).map_err(named)?;
         let tmp = dir.join(format!(".formply-dl-{}", new_id()?));
         let result = (|| -> Result<()> {
             let mut out = fs::File::create(&tmp)?;
@@ -367,7 +380,7 @@ impl Syncer {
             if h != meta.sha256 {
                 return Err(SyncError::Other(format!("{rel}: Prüfsumme stimmt nicht")));
             }
-            fs::rename(&tmp, &dst)?;
+            fs::rename(&tmp, &dst).map_err(named)?;
             Ok(())
         })();
         if result.is_err() {
@@ -484,8 +497,8 @@ impl Syncer {
             let (id, item_seq) = (it.id.clone(), it.seq);
             match self.pull(&mut st, &mut by_id, &mut rep, it) {
                 Ok(()) => {}
-                // the item's own content does not open (wrong key, broken metadata, checksum):
-                // skip it, the rest still come. A transient failure (a dropped download, a full
+                // the item's own content does not open (wrong key, broken metadata, checksum) or
+                // its name cannot exist on this device: skip it, the rest still come. A transient failure (a dropped download, a full
                 // disk: CryptoError::Io, SyncError::Io, an API error) is not skipped for good but
                 // falls through to the arm below, which stops here and retries on the next run.
                 Err(e @ (SyncError::Crypto(crate::e2ee::CryptoError::Decrypt | crate::e2ee::CryptoError::Format(_)) | SyncError::Other(_))) => {
@@ -709,6 +722,22 @@ mod tests {
         for no in ["Foto.jpg", "Anleitung.pdf", "Archiv.zip", "notizen.txt", "ohne-endung", "Teil.formply.bak"] {
             assert!(!synced(no), "{no}");
         }
+    }
+
+    #[test]
+    fn names_this_device_cannot_create() {
+        let dir = std::env::temp_dir().join(format!("formply-sync-names-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Teile"), b"eine Datei").unwrap();
+        // a file where the folder would be, and a name longer than any file system takes
+        assert!(unusable_name(&fs::create_dir_all(dir.join("Teile/Halter")).unwrap_err()));
+        assert!(unusable_name(&fs::rename(dir.join("Teile"), dir.join("x".repeat(5000))).unwrap_err()));
+        // what a later run can get past stays an error that stops the run
+        for kind in [std::io::ErrorKind::StorageFull, std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::NotFound] {
+            assert!(!unusable_name(&kind.into()), "{kind:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

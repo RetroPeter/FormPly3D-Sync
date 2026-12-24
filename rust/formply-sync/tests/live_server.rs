@@ -142,6 +142,39 @@ fn vault_channel_stays_apart_from_designs() {
     assert!(usage.channel_or_total() > 0);
 }
 
+/// A file whose name one device cannot create (here: a file stands where its folder would be;
+/// on Windows also a name with `?` or `:`) is skipped there, and everything else still syncs.
+/// It used to stop every run at that file: nothing newer came, nothing went up.
+#[test]
+fn a_name_one_device_cannot_create_does_not_block_the_rest() {
+    let Ok(bin) = std::env::var("FORMPLY_SYNC_BIN") else {
+        eprintln!("FORMPLY_SYNC_BIN not set: skipped");
+        return;
+    };
+    let s = start(&bin);
+    let (a, b) = (tempdir::Dir::new("na"), tempdir::Dir::new("nb"));
+    std::fs::create_dir_all(a.0.join("Teile")).unwrap();
+    std::fs::write(a.0.join("Teile/Halter.stl"), b"solid halter").unwrap();
+    // on B "Teile" is a file (not a synced kind, so it stays here)
+    std::fs::write(b.0.join("Teile"), b"notizen").unwrap();
+    std::fs::write(b.0.join("VonB.stl"), b"solid b").unwrap();
+    let mut da = device(&s, "PC A", &a.0);
+    let mut db = device(&s, "PC B", &b.0);
+    assert_eq!(da.sync().unwrap().uploaded, 1);
+    std::fs::write(a.0.join("Danach.stl"), b"solid danach").unwrap();
+    assert_eq!(da.sync().unwrap().uploaded, 1);
+
+    let rep = db.sync().unwrap();
+    assert_eq!((rep.downloaded, rep.uploaded), (1, 1), "the file after it came, B's own went up");
+    assert_eq!(std::fs::read(b.0.join("Danach.stl")).unwrap(), b"solid danach");
+    assert_eq!(std::fs::read(b.0.join("Teile")).unwrap(), b"notizen");
+    // and the next runs do not stumble over it again
+    assert_eq!(db.sync().unwrap(), formply_sync::Report::default());
+    assert_eq!(da.sync().unwrap().downloaded, 1);
+    assert_eq!(std::fs::read(a.0.join("VonB.stl")).unwrap(), b"solid b");
+    assert_eq!(std::fs::read(a.0.join("Teile/Halter.stl")).unwrap(), b"solid halter");
+}
+
 #[test]
 fn two_devices_and_the_go_client_agree() {
     let Ok(bin) = std::env::var("FORMPLY_SYNC_BIN") else {

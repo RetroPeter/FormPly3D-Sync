@@ -1,7 +1,7 @@
 [package]
 name = "formply-sync"
 description = "Rust client of FormPly3D Sync for FormPly3D and FormPly3D Vault: end-to-end encryption (FPE1), the sync API with channels and folder sync"
-version = "1.0.10"
+version = "1.6.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 rust-version = "1.95"

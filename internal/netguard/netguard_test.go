@@ -1,7 +1,9 @@
 package netguard
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
@@ -12,6 +14,28 @@ func TestLocalHost(t *testing.T) {
 	} {
 		if got := LocalHost(host); got != want {
 			t.Errorf("LocalHost(%q) = %v", host, got)
+		}
+	}
+}
+
+// The same file lies in every project: all apps decide alike where http may go.
+func TestSharedServerAddresses(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/server-addresses.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Hosts []struct {
+			Host  string
+			Local bool
+		}
+	}
+	if err := json.Unmarshal(raw, &list); err != nil || len(list.Hosts) == 0 {
+		t.Fatal("no cases", err)
+	}
+	for _, c := range list.Hosts {
+		if LocalHost(c.Host) != c.Local {
+			t.Errorf("LocalHost(%q) = %v", c.Host, !c.Local)
 		}
 	}
 }

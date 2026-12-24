@@ -8,7 +8,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
+use std::net::{Ipv4Addr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -278,19 +278,25 @@ impl Endpoint {
 }
 
 /// The host is in the own network or a VPN: the only place for http, as account name and
-/// password cross the network readable. By the address or the name alone, never by asking DNS.
+/// password cross the network readable. By the spelling alone, never by asking DNS. The rule
+/// and its cases are shared by all apps (`testdata/server-addresses.json`).
 pub(crate) fn is_local(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    match host.parse() {
-        Ok(IpAddr::V4(a)) => local_v4(a),
-        Ok(IpAddr::V6(a)) => match a.to_ipv4_mapped() {
-            Some(a) => local_v4(a),
-            None => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
-        },
-        // not ".fritz.box": ".box" is a real internet domain. A name of digits only is an
-        // address in disguise (134744072 is 8.8.8.8).
-        Err(_) if !host.contains('.') => host.starts_with(|c: char| c.is_ascii_alphabetic()),
-        Err(_) => [".local", ".lan", ".home.arpa", ".internal"].iter().any(|s| host.ends_with(s)),
+    let host = host.trim().to_ascii_lowercase();
+    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(&host).trim_end_matches('.');
+    if host.contains(':') {
+        // IPv6: ::1, fc00::/7 and fe80::/10. An IPv4 address wrapped in one (::ffff:10.0.0.1) is not local.
+        let first = u16::from_str_radix(host.split(':').next().unwrap_or_default(), 16);
+        return host == "::1" || first.is_ok_and(|f| f & 0xfe00 == 0xfc00 || f & 0xffc0 == 0xfe80);
+    }
+    if host.rsplit('.').next().is_some_and(|last| last.starts_with(|c: char| c.is_ascii_digit())) {
+        // four decimal parts without leading zeros, as the parser takes them. Anything else
+        // ending in a number is an address in disguise (134744072 is 8.8.8.8).
+        return host.parse().is_ok_and(local_v4);
+    }
+    match host.contains('.') {
+        // not ".fritz.box": ".box" is a real internet domain
+        true => [".local", ".lan", ".home.arpa", ".internal"].iter().any(|s| host.ends_with(s)),
+        false => host.starts_with(|c: char| c.is_ascii_alphabetic()),
     }
 }
 
@@ -434,6 +440,20 @@ impl<R: BufRead> Read for Chunked<R> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// The same file lies in every project: all apps decide alike where http may go.
+    #[test]
+    fn shared_server_addresses() {
+        let list: serde_json::Value = serde_json::from_str(include_str!("../../../testdata/server-addresses.json")).unwrap();
+        for case in list["hosts"].as_array().unwrap() {
+            let host = case["host"].as_str().unwrap();
+            assert_eq!(is_local(host), case["local"].as_bool().unwrap(), "{host:?}");
+        }
+        for case in list["urls"].as_array().unwrap() {
+            let url = case["url"].as_str().unwrap();
+            assert_eq!(Endpoint::new(url, None).is_ok(), case["allowed"].as_bool().unwrap(), "{url}");
+        }
+    }
 
     #[test]
     fn http_only_in_the_own_network() {
