@@ -53,11 +53,19 @@ var vpnNets = mustPrefixes("100.64.0.0/10")
 
 // LocalHost reports whether a client may use plain http to host: only in the own network or a
 // VPN. The same rule as is_local in the Rust client (rust/formply-sync/src/http.rs), by the
-// address or the name alone, never by asking DNS.
+// address or the name alone, never by asking DNS. Its cases are shared by all apps
+// (testdata/server-addresses.json).
 func LocalHost(host string) bool {
-	host = strings.ToLower(strings.TrimRight(host, "."))
+	host = strings.ToLower(strings.TrimSpace(host))
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	host = strings.TrimRight(host, ".")
 	if a, err := netip.ParseAddr(host); err == nil {
-		return contains(PrivateNets, a) || contains(vpnNets, a)
+		// an IPv4 address wrapped in IPv6 (::ffff:10.0.0.1) is not local; a zone (fe80::1%eth0)
+		// does not change where the address lies
+		a = a.WithZone("")
+		return !a.Is4In6() && (contains(PrivateNets, a) || contains(vpnNets, a))
 	}
 	if !strings.Contains(host, ".") {
 		// a name of digits only is an address in disguise (134744072 is 8.8.8.8)

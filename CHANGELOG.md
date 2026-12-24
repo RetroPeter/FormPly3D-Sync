@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.6.0
+
+- Rust-Client: Eine Datei, deren Name sich auf einem Gerät nicht anlegen lässt, hält den Abgleich dort nicht mehr auf. Das betrifft unter Windows Namen mit ? oder :, sehr lange Namen und eine Datei, die dort steht, wo ihr Ordner hingehört. Bisher blieb jeder Lauf an dieser Datei stehen: Nichts Neueres kam an, nichts ging hoch. Jetzt wird sie auf diesem Gerät übersprungen und im Protokoll mit Namen genannt.
+- Rust-Client: Die Einstellungen (sync.json) werden in eine Kopie geschrieben, die dann die Datei ersetzt. Ein Absturz mitten im Schreiben hinterlässt die alten Einstellungen statt einer halben Datei. Die Datei gehört von Anfang an nur dem Benutzer.
+- Rust-Client, Kommandozeile und Server: Eine in IPv6 verpackte IPv4-Adresse (::ffff:192.168.1.5) gilt nicht mehr als eigenes Netz. Die Regel, wohin http gehen darf, ist jetzt in allen Apps wortgleich und wird überall mit derselben Liste geprüft (testdata/server-addresses.json).
+- Der Workflow heißt „FormPly3D Sync Server“, seine Läufe „Version v1.6.0 - FormPly3D Sync Server“.
+- Am gespeicherten Bestand ändert sich nichts. Die Versionsnummer springt auf 1.6.0: Alle Projekte tragen ab jetzt dieselbe.
+
 ## 1.0.10
 
 - Rust-Client und Kommandozeile prüfen vor der Anmeldung und vor jedem Abgleich, ob unter der Adresse ein FormPly3D Sync Server antwortet. Passwort und Token gehen an keinen anderen Server; die Meldung lautet „Dies ist kein FormPly3D Sync Server.“

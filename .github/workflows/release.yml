@@ -2,7 +2,8 @@
 # repo ghcr.io/retropeter/formply3d-sync.
 # A push to main that changes the server only runs the checks. The image is published for a
 # version (tag v1.2.3) or by hand, so nobody's automatic update gets an untested state.
-name: Release
+name: FormPly3D Sync Server
+run-name: ${{ github.ref_type == 'tag' && format('Version {0}', github.ref_name) || github.ref_name }} - FormPly3D Sync Server
 
 on:
   push:
