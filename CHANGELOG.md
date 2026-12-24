@@ -7,7 +7,7 @@
 - Rust-Client: Die Einstellungen (sync.json) werden in eine Kopie geschrieben, die dann die Datei ersetzt. Ein Absturz mitten im Schreiben hinterlässt die alten Einstellungen statt einer halben Datei. Die Datei gehört von Anfang an nur dem Benutzer.
 - Rust-Client, Kommandozeile und Server: Eine in IPv6 verpackte IPv4-Adresse (::ffff:192.168.1.5) gilt nicht mehr als eigenes Netz. Die Regel, wohin http gehen darf, ist jetzt in allen Apps wortgleich und wird überall mit derselben Liste geprüft (testdata/server-addresses.json).
 - Der Workflow heißt „FormPly3D Sync Server“, seine Läufe „Version v1.6.0 - FormPly3D Sync Server“.
-- Am gespeicherten Bestand ändert sich nichts. Die Versionsnummer springt auf 1.6.0: Alle Projekte tragen ab jetzt dieselbe.
+- Am gespeicherten Bestand ändert sich nichts. Großer Versionssprung auf 1.6.0 wegen umfangreicher Änderungen am Code.
 
 ## 1.0.10
 
