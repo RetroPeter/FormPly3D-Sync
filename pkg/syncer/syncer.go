@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/RetroPeter/FormPly3D-Sync/pkg/client"
 	"github.com/RetroPeter/FormPly3D-Sync/pkg/e2ee"
@@ -163,19 +164,40 @@ func newID() string {
 }
 
 func (s *Syncer) conflictName(rel, device string) string {
-	ext := path.Ext(rel)
-	base := strings.TrimSuffix(rel, ext)
 	stamp := s.now().Format("2006-01-02 15-04-05")
 	for i := 0; ; i++ {
 		suffix := ""
 		if i > 0 {
 			suffix = fmt.Sprintf(" %d", i+1)
 		}
-		cand := fmt.Sprintf("%s (Konflikt %s%s)%s", base, stamp, suffix, ext)
-		if _, err := os.Stat(s.abs(cand)); errors.Is(err, os.ErrNotExist) {
+		cand := markedName(rel, fmt.Sprintf(" (Konflikt %s%s)", stamp, suffix))
+		// any other error (no such name possible here) is for the download to report
+		if _, err := os.Stat(s.abs(cand)); err != nil {
 			return cand
 		}
 	}
+}
+
+// safeName is a length in bytes every system takes for a file name, also an encrypted Synology
+// folder (143); most take 255.
+const safeName = 143
+
+// markedName is rel with mark (ASCII) before its extension. Past safeName the end of the name
+// makes room for the mark: the result is then no longer than rel, which this device already
+// holds. The same rule as marked_name in the Rust client (rust/formply-sync/src/syncer.rs).
+func markedName(rel, mark string) string {
+	folder, name := path.Split(rel)
+	ext := path.Ext(name)
+	if len(ext) == len(name) || len(ext) > 32 {
+		ext = "" // a hidden file, or a dot in the middle of the name
+	}
+	base := strings.TrimSuffix(name, ext)
+	// a character is at least as long as one of the mark's, in bytes and in UTF-16 (Windows)
+	for i := 0; i < len(mark) && len(base)+len(mark)+len(ext) > safeName; i++ {
+		_, size := utf8.DecodeLastRuneInString(base)
+		base = base[:len(base)-size]
+	}
+	return folder + base + mark + ext
 }
 
 // download fetches and decrypts item id into rel (atomically) and returns its meta.

@@ -281,8 +281,8 @@ Alle 25 s kommt ein Kommentar `: ping`. Bei Abbruch nach 5 s neu verbinden und m
    - Eigene Änderung (bekannte ID, lokale `rev` ≥ Server-`rev`): überspringen.
    - Gelöscht: lokale Datei löschen, falls lokal unverändert; sonst lokale Version als neues Item behalten.
    - Neu oder geändert, lokal unverändert: herunterladen, entschlüsseln, Klartext-Hash prüfen, atomar ersetzen.
-   - Lokal **und** entfernt geändert: fremde Version als „Name (Konflikt Datum).ext“ speichern,
-     eigene Version danach hochladen.
+   - Lokal **und** entfernt geändert: fremde Version als „Name (Konflikt Datum).ext“ speichern
+     (ein langer Name wird dafür am Ende gekürzt), eigene Version danach hochladen.
    - Pfade aus Metadaten prüfen: keine absoluten Pfade, kein `..`, kein `\`, kein Laufwerksbuchstabe.
 2. **Senden:** geänderte und neue Dateien mit `If-Match` / `If-None-Match` hochladen.
    Bei `412`: fremde Version als Konfliktkopie laden, dann mit `current.rev` erneut hochladen.

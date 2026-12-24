@@ -175,6 +175,44 @@ fn a_name_one_device_cannot_create_does_not_block_the_rest() {
     assert_eq!(std::fs::read(a.0.join("Teile/Halter.stl")).unwrap(), b"solid halter");
 }
 
+/// Both devices change a file with a very long name: the conflict copy still fits, both versions
+/// stay and the rest syncs. Its name used to be too long, which stopped every run.
+#[test]
+fn a_conflict_over_a_very_long_name_keeps_both() {
+    let Ok(bin) = std::env::var("FORMPLY_SYNC_BIN") else {
+        eprintln!("FORMPLY_SYNC_BIN not set: skipped");
+        return;
+    };
+    let s = start(&bin);
+    let (a, b) = (tempdir::Dir::new("la"), tempdir::Dir::new("lb"));
+    let (changed, new) = (format!("{}.stl", "x".repeat(230)), format!("{}.stl", "y".repeat(251)));
+    let mut da = device(&s, "PC A", &a.0);
+    let mut db = device(&s, "PC B", &b.0);
+    std::fs::write(a.0.join(&changed), b"solid 1").unwrap();
+    da.sync().unwrap();
+    db.sync().unwrap();
+    for (dir, text) in [(&a.0, "solid from a"), (&b.0, "solid from pc b")] {
+        std::fs::write(dir.join(&changed), text).unwrap();
+        std::fs::write(dir.join(&new), text).unwrap();
+    }
+    da.sync().unwrap();
+    assert_eq!(db.sync().unwrap().conflicts, 2);
+    da.sync().unwrap();
+    for (dir, first) in [(&a.0, 'x'), (&b.0, 'y'), (&a.0, 'y'), (&b.0, 'x')] {
+        let mut texts: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(first))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect();
+        texts.sort();
+        assert_eq!(texts, ["solid from a", "solid from pc b"]);
+    }
+    for d in [&mut da, &mut db] {
+        assert_eq!(d.sync().unwrap(), formply_sync::Report::default());
+    }
+}
+
 #[test]
 fn two_devices_and_the_go_client_agree() {
     let Ok(bin) = std::env::var("FORMPLY_SYNC_BIN") else {
