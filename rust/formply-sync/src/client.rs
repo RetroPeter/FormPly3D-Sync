@@ -266,11 +266,6 @@ impl Client {
         matches!(e, ApiError::Server { status: 413, .. })
     }
 
-    /// Whether the server keeps channels apart (Sync 1.0 and newer).
-    pub fn supports_channels(&self) -> Result<bool> {
-        Ok(info_has_channels(&self.info()?))
-    }
-
     /// The channel, checked: it goes into URLs and headers.
     fn chan(&self) -> Result<&str> {
         if valid_channel(&self.channel) { Ok(&self.channel) } else { Err(ApiError::Decode(format!("ungültiger Kanal: {}", self.channel))) }

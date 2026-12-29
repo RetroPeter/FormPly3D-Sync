@@ -6,17 +6,23 @@
   <meta name="referrer" content="no-referrer">
   <title>FormPly3D Sync</title>
   <link rel="stylesheet" href="app.css">
+  <script src="theme.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <header>
-    <div class="lockup"><img src="logo-sync.svg" alt="FormPly3D Sync"></div>
+    <div class="lockup"><img class="for-light" src="logo-sync.svg" alt="FormPly3D Sync"><img class="for-dark" src="logo-sync-dark.svg" alt="FormPly3D Sync"></div>
     <nav id="tabs" hidden>
       <button data-en="Overview" data-tab="overview" class="tab">Übersicht</button>
       <button data-en="My account" data-tab="account" class="tab">Mein Konto</button>
       <button data-en="Accounts" data-tab="accounts" class="tab" id="tab-accounts" hidden>Konten</button>
     </nav>
     <div class="right">
+      <div class="themes" id="themes">
+        <button class="iconbtn" type="button" data-theme="system"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M9 20h6M12 16.5V20"/></svg></button>
+        <button class="iconbtn" type="button" data-theme="light"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/></svg></button>
+        <button class="iconbtn" type="button" data-theme="dark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/></svg></button>
+      </div>
       <div class="who" id="who" hidden><span id="whoname"></span><button data-en="Sign out" id="logout" class="quiet">Abmelden</button></div>
       <button id="infobtn" class="iconbtn" type="button" title="Über FormPly3D Sync" aria-label="Über FormPly3D Sync">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor" stroke="none"/></svg>
@@ -51,7 +57,7 @@
     </section>
 
     <section id="overview" hidden>
-      <div class="brandrow"><img src="logo-formply3d.svg" alt="FormPly3D"></div>
+      <div class="brandrow"><img class="for-light" src="logo-formply3d.svg" alt="FormPly3D"><img class="for-dark" src="logo-formply3d-dark.svg" alt="FormPly3D"></div>
       <div class="grid three">
         <div class="card stat"><div data-en="Designs" class="label">Designs</div><div id="items" class="value">–</div><div id="bytes" class="dim">–</div></div>
         <div class="card stat"><div data-en="Stored versions" class="label">Gespeicherte Fassungen</div><div id="revs" class="value">–</div><div id="stored" class="dim">–</div></div>
@@ -73,7 +79,7 @@
       </div>
 
       <hr class="sep">
-      <div class="brandrow"><img src="logo-vault.svg" alt="FormPly3D Vault"></div>
+      <div class="brandrow"><img class="for-light" src="logo-vault.svg" alt="FormPly3D Vault"><img class="for-dark" src="logo-vault-dark.svg" alt="FormPly3D Vault"></div>
       <div class="grid three">
         <div class="card stat"><div data-en="Files" class="label">Dateien</div><div id="v-items" class="value">–</div><div id="v-bytes" class="dim">–</div></div>
         <div class="card stat"><div data-en="Stored versions" class="label">Gespeicherte Fassungen</div><div id="v-revs" class="value">–</div><div id="v-stored" class="dim">–</div></div>

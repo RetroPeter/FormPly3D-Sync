@@ -728,6 +728,14 @@ function translatePage() {
 
 translatePage();
 fillAbout();
+// the look (theme.js): name the three buttons and mark the chosen one
+for (const b of document.querySelectorAll("#themes button")) {
+  const name = { system: t("Darstellung: System", "Appearance: system"), light: t("Darstellung: Hell", "Appearance: light"), dark: t("Darstellung: Dunkel", "Appearance: dark") }[b.dataset.theme];
+  b.title = name;
+  b.setAttribute("aria-label", name);
+  b.addEventListener("click", () => chooseTheme(b.dataset.theme));
+}
+applyTheme();
 $("infobtn").addEventListener("click", openAbout);
 $("ab-close").addEventListener("click", () => $("about").close());
 $("about").addEventListener("close", () => $("infobtn").classList.remove("on"));

@@ -707,7 +707,7 @@ func TestSlowBodyTimesOut(t *testing.T) {
 // The status page serves its files, not a listing of its folders.
 func TestWebUIHasNoListing(t *testing.T) {
 	ts := newWebEnv(t, "lan", false)
-	for path, want := range map[string]int{"/ui/": 200, "/ui/app.js": 200, "/ui/fonts/": 404, "/ui/fonts/UFL.txt": 200} {
+	for path, want := range map[string]int{"/ui/": 200, "/ui/app.js": 200, "/ui/theme.js": 200, "/ui/logo-sync-dark.svg": 200, "/ui/fonts/": 404, "/ui/fonts/UFL.txt": 200} {
 		res, err := http.Get(ts.URL + path)
 		if err != nil {
 			t.Fatal(err)
