@@ -31,8 +31,8 @@
 /* the dark look (graphite), as in the apps: theme.js sets data-theme from the choice at the top
    right, or from the system */
 :root[data-theme="dark"] {
-  --accent-ink: #f28aa0;
-  --accent-ink-hover: #f7a8b8;
+  --accent-ink: #e5486a;
+  --accent-ink-hover: #ee6f8b;
   --accent-soft: #40252c;
   --text: #e6e8eb;
   --body: #c5cad1;
