@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.6.2
+
+- Weboberfläche: dunkler Modus. Oben rechts stehen drei Symbole für die Darstellung: System, Hell, Dunkel. Die Wahl bleibt in diesem Browser gespeichert; „System“ folgt dem Gerät, auch während die Seite offen ist. Im Dunkeln zeigt die Seite dunkle Logos von Sync, FormPly3D und Vault.
+- Das Docker-Image baut auf Debian 13 auf (distroless static-debian13); die bisherige Grundlage mit Debian 12 wird nicht mehr aktualisiert.
+- Rust-Client: Die Bausteine für die Verschlüsselung sind auf dem neuesten Stand (aes-gcm 0.11, sha2 0.11, hkdf 0.13, pbkdf2 0.13). Das Dateiformat bleibt Byte für Byte gleich, ältere und neuere Geräte arbeiten weiter zusammen.
+- Der Workflow nutzt die aktuellen GitHub-Bausteine; die Warnung zu Node.js 20 in den Läufen entfällt.
+- Am gespeicherten Bestand und am Abgleich ändert sich nichts. Die Versionsnummer zieht mit FormPly3D und FormPly3D Vault gleich; eine Version 1.6.1 des Servers gab es nicht.
+
 ## 1.6.0
 
 - Rust-Client: Eine Datei, deren Name sich auf einem Gerät nicht anlegen lässt, hält den Abgleich dort nicht mehr auf. Das betrifft unter Windows Namen mit ? oder :, sehr lange Namen und eine Datei, die dort steht, wo ihr Ordner hingehört. Bisher blieb jeder Lauf an dieser Datei stehen: Nichts Neueres kam an, nichts ging hoch. Jetzt wird sie auf diesem Gerät übersprungen und im Protokoll mit Namen genannt.
