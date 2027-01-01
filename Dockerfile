@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
  && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/formply-sync-cli ./cmd/formply-sync-cli \
  && mkdir -p /out/data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/formply-sync /out/formply-sync-cli /usr/local/bin/
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY LICENSE NOTICE.md THIRD_PARTY_LICENSES.md /usr/share/doc/formply3d-sync/

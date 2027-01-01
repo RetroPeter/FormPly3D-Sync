@@ -125,7 +125,7 @@ impl Keys {
             };
             let aad = chunk_aad(id, i, fin);
             let ct = c
-                .encrypt(Nonce::from_slice(&chunk_nonce(&base, i)), Payload { msg: cur.get(..n).unwrap_or_default(), aad: &aad })
+                .encrypt(&chunk_nonce(&base, i).into(), Payload { msg: cur.get(..n).unwrap_or_default(), aad: &aad })
                 .map_err(|_| CryptoError::Decrypt)?;
             dst.write_all(&ct)?;
             if fin {
@@ -177,7 +177,7 @@ impl Keys {
             }
             let aad = chunk_aad(id, i, fin);
             let pt = c
-                .decrypt(Nonce::from_slice(&chunk_nonce(&base, i)), Payload { msg: buf.get(..filled).unwrap_or_default(), aad: &aad })
+                .decrypt(&chunk_nonce(&base, i).into(), Payload { msg: buf.get(..filled).unwrap_or_default(), aad: &aad })
                 .map_err(|_| CryptoError::Decrypt)?;
             dst.write_all(&pt)?;
             if fin {
@@ -194,7 +194,7 @@ impl Keys {
 
     pub fn encrypt_meta_with(&self, id: &str, plain: &[u8], nonce: [u8; NONCE]) -> Result<String> {
         let aad = format!("formply/v1|{id}|meta");
-        let ct = cipher(&self.meta)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: plain, aad: aad.as_bytes() }).map_err(|_| CryptoError::Decrypt)?;
+        let ct = cipher(&self.meta)?.encrypt(&nonce.into(), Payload { msg: plain, aad: aad.as_bytes() }).map_err(|_| CryptoError::Decrypt)?;
         let mut out = nonce.to_vec();
         out.extend_from_slice(&ct);
         Ok(B64.encode(out))
@@ -207,13 +207,14 @@ impl Keys {
         }
         let (nonce, ct) = raw.split_at(NONCE);
         let aad = format!("formply/v1|{id}|meta");
-        cipher(&self.meta)?.decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad: aad.as_bytes() }).map_err(|_| CryptoError::Decrypt)
+        let nonce = <&Nonce<_>>::try_from(nonce).map_err(|_| CryptoError::Decrypt)?;
+        cipher(&self.meta)?.decrypt(nonce, Payload { msg: ct, aad: aad.as_bytes() }).map_err(|_| CryptoError::Decrypt)
     }
 
     /// The value the first device stores so others can recognise a wrong passphrase.
     pub fn key_check(&self) -> Result<String> {
         let nonce = random::<NONCE>()?;
-        let ct = cipher(&self.check)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: KEY_CHECK, aad: b"formply/v1|keycheck" }).map_err(|_| CryptoError::Decrypt)?;
+        let ct = cipher(&self.check)?.encrypt(&nonce.into(), Payload { msg: KEY_CHECK, aad: b"formply/v1|keycheck" }).map_err(|_| CryptoError::Decrypt)?;
         let mut out = nonce.to_vec();
         out.extend_from_slice(&ct);
         Ok(B64.encode(out))
@@ -226,7 +227,8 @@ impl Keys {
         }
         let (nonce, ct) = raw.split_at(NONCE);
         let Ok(c) = cipher(&self.check) else { return false };
-        c.decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad: b"formply/v1|keycheck" }).is_ok_and(|p| p == KEY_CHECK)
+        let Ok(nonce) = <&Nonce<_>>::try_from(nonce) else { return false };
+        c.decrypt(nonce, Payload { msg: ct, aad: b"formply/v1|keycheck" }).is_ok_and(|p| p == KEY_CHECK)
     }
 }
 

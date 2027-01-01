@@ -11,12 +11,12 @@ FormPly3D Sync has no third-party Go modules. The **Go standard library** is com
 font, the same as FormPly3D and FormPly3D Vault (Ubuntu Font Licence 1.0, text below and in
 `internal/server/web/fonts/UFL.txt`), and loads nothing from outside.
 
-**Docker-Image:** Es baut auf `gcr.io/distroless/static-debian12` auf. Dessen Debian-Pakete
+**Docker-Image:** Es baut auf `gcr.io/distroless/static-debian13` auf. Dessen Debian-Pakete
 (u. a. base-files, ca-certificates, netbase, tzdata) bringen ihre Lizenzen im Image unter
 `/usr/share/doc/<paket>/copyright` mit. Diese Datei liegt im Image unter
 `/usr/share/doc/formply3d-sync/`.
 
-**Docker image:** it is based on `gcr.io/distroless/static-debian12`. Its Debian packages
+**Docker image:** it is based on `gcr.io/distroless/static-debian13`. Its Debian packages
 (among them base-files, ca-certificates, netbase, tzdata) carry their licences inside the
 image under `/usr/share/doc/<package>/copyright`. This file is in the image under
 `/usr/share/doc/formply3d-sync/`.
