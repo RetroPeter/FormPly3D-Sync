@@ -5,6 +5,7 @@
 - Weboberfläche: dunkler Modus. Oben rechts stehen drei Symbole für die Darstellung: System, Hell, Dunkel. Die Wahl bleibt in diesem Browser gespeichert; „System“ folgt dem Gerät, auch während die Seite offen ist. Im Dunkeln zeigt die Seite dunkle Logos von Sync, FormPly3D und Vault.
 - Das Docker-Image baut auf Debian 13 auf (distroless static-debian13); die bisherige Grundlage mit Debian 12 wird nicht mehr aktualisiert.
 - Rust-Client: Die Bausteine für die Verschlüsselung sind auf dem neuesten Stand (aes-gcm 0.11, sha2 0.11, hkdf 0.13, pbkdf2 0.13). Das Dateiformat bleibt Byte für Byte gleich, ältere und neuere Geräte arbeiten weiter zusammen.
+- Rust-Client: Der Baustein für den Schlüsselbund des Systems ist unter Windows, macOS und Linux auf dem neuesten Stand (keyring 4.2). Gespeicherte Anmeldungen und Passphrasen bleiben lesbar, sie liegen unter demselben Namen wie bisher. Auf dem iPad bleibt es bei keyring 3.6.
 - Der Workflow nutzt die aktuellen GitHub-Bausteine; die Warnung zu Node.js 20 in den Läufen entfällt.
 - Am gespeicherten Bestand und am Abgleich ändert sich nichts. Die Versionsnummer zieht mit FormPly3D und FormPly3D Vault gleich; eine Version 1.6.1 des Servers gab es nicht.
 
