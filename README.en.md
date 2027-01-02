@@ -50,7 +50,8 @@ their data in separate **channels**:
 - **End-to-end encrypted:** contents, file names and folders are encrypted on the device with
   AES-256-GCM. The key comes from the sync passphrase, which only you know
 - **Web interface:** first-run setup of the admin account, overview of storage and devices,
-  server address and fingerprint to copy, change your own password
+  server address and fingerprint to copy, change your own password; light or dark, switchable
+  at the top right (the choice is kept in the browser)
 - **Account management for admins:** create accounts, set passwords, grant or revoke admin
   rights, reset the sync passphrase, delete accounts, block any account's devices
 - **Two apps, one account:** FormPly3D syncs designs (`.formply`), 3D models (STEP, IGES, STL,

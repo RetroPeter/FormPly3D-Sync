@@ -50,7 +50,8 @@ halten ihre Daten aber in getrennten **Kanälen**:
 - **Ende-zu-Ende-verschlüsselt:** Inhalte, Dateinamen und Ordner werden auf dem Gerät mit
   AES-256-GCM verschlüsselt. Der Schlüssel entsteht aus der Sync-Passphrase, die nur ihr kennt
 - **Weboberfläche:** Ersteinrichtung des Admin-Kontos, Übersicht mit Speicher und Geräten,
-  Server-Adresse und Fingerabdruck zum Kopieren, eigenes Passwort ändern
+  Server-Adresse und Fingerabdruck zum Kopieren, eigenes Passwort ändern; hell oder dunkel,
+  umschaltbar oben rechts (die Wahl bleibt im Browser gespeichert)
 - **Kontenverwaltung für Admins:** Konten anlegen, Passwörter setzen, Admin-Rechte geben oder
   entziehen, Sync-Passphrase zurücksetzen, Konten löschen, Geräte jedes Kontos sperren
 - **Zwei Apps, ein Konto:** FormPly3D gleicht Designs (`.formply`), 3D-Modelle (STEP, IGES,
